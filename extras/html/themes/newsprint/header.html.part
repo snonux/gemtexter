@@ -18,7 +18,7 @@
 <a href="https://%%DOMAIN%%">Home</a> <span class="separator">/</span>
 <a href="%%MARKDOWN_BASE_URI%%%%CURRENT_PAGE%%.md">Markdown</a> <span class="separator">/</span>
 <a href="gemini://%%DOMAIN%%%%CURRENT_PAGE%%.gmi">Gemini</a> <span class="separator">/</span>
-<a href="https://snonux.foo">Microblog</a> <span class="separator">/</span>
+<a href="https://snonux.foo">snonux.foo</a> <span class="separator">/</span>
 <a href="https://irregular.ninja">Street photography</a>
 </p>
 <div class="newsprint-content">

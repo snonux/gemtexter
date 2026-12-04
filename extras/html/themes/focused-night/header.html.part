@@ -15,7 +15,7 @@
 <a href="https://%%DOMAIN%%/about/index.html">About</a>
 <a href="%%MARKDOWN_BASE_URI%%%%CURRENT_PAGE%%.md">Markdown</a>
 <a href="gemini://%%DOMAIN%%%%CURRENT_PAGE%%.gmi">Gemini</a>
-<a href="https://snonux.foo">Microblog</a>
+<a href="https://snonux.foo">snonux.foo</a>
 <a href="https://irregular.ninja">Street photography</a>
 </div>
 </div>
