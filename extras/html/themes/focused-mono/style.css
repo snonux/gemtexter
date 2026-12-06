@@ -326,8 +326,8 @@ pre.ascii-table {
 }
 
 /* Brick & Clay: warm red-ish accents next to the green base palette, used
-   sparingly so the page stays calm. Headings, the site name, quotes and list
-   bullets get the warm colours (the green alone read too uniform); body text,
+   sparingly so the page stays calm. Headings, the site name, quotes and lists
+   get the warm colours (the green alone read too uniform); body text,
    links and code blocks keep the base palette. */
 :root {
     --brick: #8e3a2c;
@@ -353,6 +353,9 @@ h3 { color: var(--clay); }
     background: none;
     color: var(--muted);
 }
-li::marker { color: var(--clay); }
+/* Enumerations get a warm tone too: brick bullets and a dark warm-brown text
+   (still close to the ink colour so long lists stay readable). */
+li { color: #553c30; }
+li::marker { color: var(--brick); }
 span.inlinecode { color: #2f5a3a; }
 a.textlink { text-decoration-color: #b4c9b0; }
