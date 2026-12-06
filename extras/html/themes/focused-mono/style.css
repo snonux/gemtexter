@@ -325,18 +325,21 @@ pre.ascii-table {
     font-size: 0.8em;
 }
 
-/* Moss & Clay: a second, warm accent next to the green, used sparingly so the
-   page stays calm. Section headings, quotes and list bullets get colour; body
-   text, links and code blocks keep the base palette. */
+/* Brick & Clay: warm red-ish accents next to the green base palette, used
+   sparingly so the page stays calm. Headings, the site name, quotes and list
+   bullets get the warm colours (the green alone read too uniform); body text,
+   links and code blocks keep the base palette. */
 :root {
-    --clay: #8b5a3c;
+    --brick: #8e3a2c;
+    --clay: #a0503a;
     --clay-soft: #d8bfa9;
     --warm: #f3eee6;
 }
-.header .site-name { color: var(--accent); }
+.header .site-name { color: var(--brick); }
 .header a:hover,
-.footer a:hover { color: var(--accent); }
-h2 { color: var(--accent); }
+.footer a:hover { color: var(--brick); }
+h1 { color: #6e2c22; }
+h2 { color: var(--brick); }
 h3 { color: var(--clay); }
 .quote {
     padding: 0.5rem 0.9rem 0.5rem 1.1rem;
@@ -350,6 +353,6 @@ h3 { color: var(--clay); }
     background: none;
     color: var(--muted);
 }
-li::marker { color: var(--accent); }
+li::marker { color: var(--clay); }
 span.inlinecode { color: #2f5a3a; }
 a.textlink { text-decoration-color: #b4c9b0; }
