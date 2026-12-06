@@ -324,3 +324,32 @@ pre.ascii-table {
     /* Slightly smaller so a ~115 column table fits the desktop reading column. */
     font-size: 0.8em;
 }
+
+/* Moss & Clay: a second, warm accent next to the green, used sparingly so the
+   page stays calm. Section headings, quotes and list bullets get colour; body
+   text, links and code blocks keep the base palette. */
+:root {
+    --clay: #8b5a3c;
+    --clay-soft: #d8bfa9;
+    --warm: #f3eee6;
+}
+.header .site-name { color: var(--accent); }
+.header a:hover,
+.footer a:hover { color: var(--accent); }
+h2 { color: var(--accent); }
+h3 { color: var(--clay); }
+.quote {
+    padding: 0.5rem 0.9rem 0.5rem 1.1rem;
+    border-left-color: var(--clay-soft);
+    border-radius: 0 3px 3px 0;
+    background: var(--warm);
+    color: #6b5a4a;
+}
+/* The publication-date line under the title stays a plain, quiet .quote. */
+.focused-content > h1 + br + br + .quote {
+    background: none;
+    color: var(--muted);
+}
+li::marker { color: var(--accent); }
+span.inlinecode { color: #2f5a3a; }
+a.textlink { text-decoration-color: #b4c9b0; }
