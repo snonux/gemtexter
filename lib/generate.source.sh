@@ -91,6 +91,13 @@ generate::fromgmi_cleanup_docs () {
     fi
 }
 
+# Escape text to be literal as the replacement of a sed s|...|...| command, where
+# & inserts the matched text, | ends the replacement and \ starts an escape.
+generate::_escape_sed_replacement () {
+    local -r text="$1"; shift
+    $SED 's/[\\&|]/\\&/g' <<< "$text"
+}
+
 # Internal helper function for generate::fromgmi
 generate::_to_output_format () {
     local -r src="$1"; shift
@@ -128,6 +135,10 @@ generate::_to_output_format () {
                 script="../$script"
             fi
         fi
+
+        # The title is free text: encode it for HTML like the page body, then
+        # escape it for sed, as a bare & would reinsert the %%TITLE%% marker.
+        title="$(generate::_escape_sed_replacement "$(html::encode "$title")")"
 
         $SED -i "s|%%TITLE%%|$title|g;
                  s|%%DOMAIN%%|$DOMAIN|g;
@@ -335,6 +346,28 @@ generate::test () {
     # Test generate::extract_title: file with no heading returns empty
     echo 'Just a paragraph' > "$tmp_dir/noheading.gmi"
     assert::equals "$(generate::extract_title "$tmp_dir/noheading.gmi")" ''
+
+    rm -rf "$tmp_dir"
+
+    # Test generate::_to_output_format: a heading is free text, so characters
+    # special to HTML or to a sed replacement must reach the title literally.
+    generate::test::html_title 'Tea & coffee' 'Tea &amp; coffee'
+    generate::test::html_title 'Tea | coffee' 'Tea | coffee'
+    generate::test::html_title 'C:\new <dir>' 'C:\new &lt;dir&gt;'
+    # Negative: an ordinary heading must not pick up any escaping.
+    generate::test::html_title 'Plain title' 'Plain title'
+}
+
+# Generate a HTML page with the given first heading and check the page's title.
+generate::test::html_title () {
+    local -r heading="$1"; shift
+    local -r expected="$1"; shift
+    local -r tmp_dir=$(mktemp -d)
+
+    mkdir "$tmp_dir/gemtext"
+    echo "# $heading" > "$tmp_dir/gemtext/page.gmi"
+    generate::_to_output_format "$tmp_dir/gemtext/page.gmi" /page html
+    assert::equals "$($GREP '<title>' "$tmp_dir/html/page.html")" "<title>$expected</title>"
 
     rm -rf "$tmp_dir"
 }
