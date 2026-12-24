@@ -12,8 +12,8 @@ if [ "${1:-}" = '--force' ]; then
 fi
 
 declare CONTENT_FILTER="$1"; shift
-declare -r VERSION=3.0.1
-declare -r VERSION_DESCR='develop'
+declare -r VERSION=3.0.2
+declare -r VERSION_DESCR='stable'
 declare -r GEMTEXTER="Gemtexter $VERSION-$VERSION_DESCR"
 declare -r DATE_FORMAT='--iso-8601=seconds'
 declare DATE=date
