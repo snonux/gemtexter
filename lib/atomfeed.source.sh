@@ -7,8 +7,9 @@ atomfeed::_from_cache () {
     if [ ! -f "${cache_file_path}.info" ]; then
         # No cache there.
         return 1
-    elif ! diff "${cache_file_path}.info" <(ls -l "$gmi_file_path") >/dev/null; then
-        # Need to refresh the cache.
+    elif ! diff "${cache_file_path}.info" <(cksum "$gmi_file_path") >/dev/null; then
+        # Need to refresh the cache. The checksum also notices an edit of the same
+        # size within one minute, for which e.g. the output of ls -l stays the same.
         return 1
     fi
 
@@ -27,6 +28,12 @@ atomfeed::_make_cache () {
         mkdir -p "$cache_file_dir"
     fi
 
+    # Take the checksum before reading the post, so that an edit while generating
+    # the content is noticed the next time. Forget the old one, as it would match
+    # the incomplete content of an aborted run once the edit gets reverted.
+    local -r checksum="$(cksum "$gmi_file_path")"
+    rm -f "${cache_file_path}.info"
+
     # sed: Remove all before the first header
     # sed: Make HTML links absolute, Atom relative URLs feature seems a mess
     # across different Atom clients.
@@ -35,7 +42,7 @@ atomfeed::_make_cache () {
           s|src=\"\./|src=\"https://$DOMAIN/gemfeed/|g;" |
     tee "$cache_file_path"
 
-    ls -l "$gmi_file_path" > "${cache_file_path}.info"
+    echo "$checksum" > "${cache_file_path}.info"
 }
 
 # Retrieve the core content as XHTML of the blog post.
@@ -226,7 +233,8 @@ atomfeed::_insert_date () {
     fi
 }
 
-# Generate a feed with an ampersand in all of its free text metadata.
+# Generate a feed with an ampersand in all of its free text metadata, and test the
+# cache of the content.
 atomfeed::test () {
     local -r tmp_dir=$(mktemp -d)
     local -r gemfeed_dir="$tmp_dir/gemtext/gemfeed"
@@ -253,6 +261,42 @@ atomfeed::test () {
     assert::contains "$feed" '<summary>Coffee &amp; tea</summary>'
     # Negative: the XHTML body is encoded already and must not be encoded twice.
     assert::contains "$feed" '<span>Coffee &amp; tea</span>'
+
+    rm -rf "$tmp_dir"
+
+    atomfeed::test::cache
+}
+
+# Check that the content of a post follows its edits despite the cache.
+atomfeed::test::cache () {
+    local -r tmp_dir=$(mktemp -d)
+    local -r post="$tmp_dir/gemtext/post.gmi"
+    local drink
+
+    mkdir "$tmp_dir/gemtext"
+
+    # Pin the time, so that ls -l shows no difference between these edits. This is
+    # what happens to edits of the same size within one minute.
+    for drink in Coffee Toffee; do
+        echo "$drink" > "$post"
+        touch -t 202401010000 "$post"
+        assert::equals "$(atomfeed::content "$post")" "<span>$drink</span><br />"
+    done
+
+    # Negative: an unchanged post must still be served from the cache.
+    echo 'From the cache' > "$tmp_dir/cache/post.gmi.atomcache"
+    assert::equals "$(atomfeed::content "$post")" 'From the cache'
+
+    # Reverting an edit must not bring up the incomplete content of an aborted run.
+    echo Cocoa > "$post"
+    ( set -e; html::fromgmi () { return 1; }; atomfeed::content "$post" )
+    echo Toffee > "$post"
+    assert::equals "$(atomfeed::content "$post")" '<span>Toffee</span><br />'
+
+    # An edit while the content is being generated must be noticed the next time.
+    echo Cocoa > "$post"
+    ( html::fromgmi () { cat; echo Latte > "$post"; }; atomfeed::content "$post" >/dev/null )
+    assert::equals "$(atomfeed::content "$post")" '<span>Latte</span><br />'
 
     rm -rf "$tmp_dir"
 }
