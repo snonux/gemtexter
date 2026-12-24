@@ -111,10 +111,6 @@ generate::_to_output_format () {
     fi
 
     if [[ "$format" == html ]]; then
-        cat "$HTML_HEADER" > "$dest.tmp"
-        html::fromgmi < "$src" >> "$dest.tmp"
-        cat "$HTML_FOOTER" >> "$dest.tmp"
-
         # For HTML, we can override the style sheet per directory.
         local stylesheet="$(basename "$HTML_CSS_STYLE")"
         local stylesheet_override="${stylesheet/.css/-override.css}"
@@ -129,14 +125,14 @@ generate::_to_output_format () {
             fi
         fi
 
-        $SED -i "s|%%TITLE%%|$title|g;
-                 s|%%DOMAIN%%|$DOMAIN|g;
-                 s|%%GEMTEXTER%%|$GEMTEXTER|g;
-                 s|%%MARKDOWN_BASE_URI%%|$MARKDOWN_BASE_URI|g;
-                 s|%%CURRENT_PAGE%%|$current_page|g;
-                 s|%%STYLESHEET%%|$stylesheet|g;
-                 s|%%STYLESHEET_OVERRIDE%%|$stylesheet_override|g;
-                 s|%%SCRIPT%%|$script|g;" "$dest.tmp"
+        # Only expand the placeholders of the header and the footer, the content
+        # may legitimately contain them as text.
+        local -ra page=("$title" "$current_page" "$stylesheet" "$stylesheet_override" "$script")
+        {
+            html::expand_placeholders "${page[@]}" < "$HTML_HEADER"
+            html::fromgmi < "$src"
+            html::expand_placeholders "${page[@]}" < "$HTML_FOOTER"
+        } > "$dest.tmp"
 
     elif [[ "$format" == md ]]; then
         # Don't append, there may be a left over .tmp file of an aborted run.

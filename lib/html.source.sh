@@ -8,6 +8,35 @@ html::encode () {
     ' <<< "$@"
 }
 
+# Like html::encode but keep the quotes, for text outside of attributes.
+html::encode_text () {
+    $SED 's|\&|\&amp;|g; s|<|\&lt;|g; s|>|\&gt;|g;' <<< "$@"
+}
+
+# Escape characters which are special in the replacement part of a sed s|||
+html::_sed_escape () {
+    $SED 's/[|&\\]/\\&/g' <<< "$1"
+}
+
+# Expand the placeholders of a header or footer read from stdin. The title comes
+# last, so that anything looking like a placeholder in there isn't expanded.
+html::expand_placeholders () {
+    local -r title="$(html::encode_text "$1")"; shift
+    local -r current_page="$1"; shift
+    local -r stylesheet="$1"; shift
+    local -r stylesheet_override="$1"; shift
+    local -r script="$1"; shift
+
+    $SED "s|%%DOMAIN%%|$(html::_sed_escape "$DOMAIN")|g;
+          s|%%GEMTEXTER%%|$(html::_sed_escape "$GEMTEXTER")|g;
+          s|%%MARKDOWN_BASE_URI%%|$(html::_sed_escape "$MARKDOWN_BASE_URI")|g;
+          s|%%CURRENT_PAGE%%|$(html::_sed_escape "$current_page")|g;
+          s|%%STYLESHEET%%|$(html::_sed_escape "$stylesheet")|g;
+          s|%%STYLESHEET_OVERRIDE%%|$(html::_sed_escape "$stylesheet_override")|g;
+          s|%%SCRIPT%%|$(html::_sed_escape "$script")|g;
+          s|%%TITLE%%|$(html::_sed_escape "$title")|g;"
+}
+
 # Make a HTML paragraph.
 html::make_paragraph () {
     local -r text="$1"; shift
@@ -47,7 +76,7 @@ html::make_quote () {
 
 # Make a HTML image
 html::make_img () {
-    local link="$1"; shift
+    local link="$(html::encode "$1")"; shift
     local descr="$1"; shift
 
     if [ -z "$descr" ]; then
@@ -67,7 +96,7 @@ html::make_link () {
     fi
 
     if [[ -z "$descr" ]]; then
-        descr="$link"
+        descr="$(html::encode_text "$link")"
     fi
 
     local mastodon_verify=''
@@ -372,6 +401,20 @@ html::test () {
     line="=> https://example.org/foo'bar"
     assert::equals "$(generate::make_link html "$line")" \
         "<a class='textlink' href='https://example.org/foo&#39;bar'>https://example.org/foo'bar</a><br />"
+
+    # Query strings must not break the XHTML
+    line='=> https://example.org/?a=1&b=2'
+    assert::equals "$(generate::make_link html "$line")" \
+        "<a class='textlink' href='https://example.org/?a=1&amp;b=2'>https://example.org/?a=1&amp;b=2</a><br />"
+
+    line='=> ./a&b.png'
+    assert::equals "$(generate::make_link html "$line")" \
+        "<a href='./a&amp;b.png'><img alt='' src='./a&amp;b.png' /></a><br />"
+
+    # Titles may contain anything, including what's special to sed
+    assert::equals "$(html::expand_placeholders 'R&D | <b> \1 %%SCRIPT%%' /p s.css o.css '' \
+        <<< '%%TITLE%%,%%CURRENT_PAGE%%,%%STYLESHEET%%,%%STYLESHEET_OVERRIDE%%,%%SCRIPT%%,%%DOMAIN%%')" \
+        "R&amp;D | &lt;b&gt; \\1 %%SCRIPT%%,/p,s.css,o.css,,$DOMAIN"
 
     line='=> index.html'
     assert::equals "$(generate::make_link html "$line")" \
