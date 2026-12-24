@@ -1,9 +1,10 @@
 package site
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
@@ -101,10 +102,11 @@ func (s *Site) printDiff(old, new string) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	go func() {
-		defer w.Close()
-		_, _ = io.WriteString(w, new) // Fails if diff does, reported below
+		// Fails if diff does, which is reported below
+		_, _ = io.WriteString(w, new)
+		_ = w.Close()
 	}()
 	cmd := exec.Command("diff", "-u", "-", "/dev/fd/3")
 	cmd.Env = s.session.Env
@@ -119,7 +121,7 @@ func (s *Site) printDiff(old, new string) error {
 
 // atomEntries generates the entries concurrently, but returns them in order.
 func (s *Site) atomEntries(dir string, posts []string) ([]string, error) {
-	version, err := s.cacheVersion()
+	cacheInfos, err := s.cacheInfos(dir, posts)
 	if err != nil {
 		return nil, err
 	}
@@ -129,13 +131,13 @@ func (s *Site) atomEntries(dir string, posts []string) ([]string, error) {
 		indices[i] = i
 	}
 	err = parallel(indices, s.numWorkers, func(i int) (err error) {
-		entries[i], err = s.atomEntry(dir, posts[i], version)
+		entries[i], err = s.atomEntry(dir, posts[i], cacheInfos[posts[i]])
 		return err
 	})
 	return entries, err
 }
 
-func (s *Site) atomEntry(dir, name, cacheVersion string) (string, error) {
+func (s *Site) atomEntry(dir, name, cacheInfo string) (string, error) {
 	const callee = "atomfeed::_entry"
 	s.log.Info(callee, "Generating Atom feed entry for %s", name)
 	path := dir + "/" + name
@@ -145,7 +147,7 @@ func (s *Site) atomEntry(dir, name, cacheVersion string) (string, error) {
 	}
 	gemtext := string(data)
 
-	content, err := s.atomContent(path, gemtext, cacheVersion)
+	content, err := s.atomContent(path, gemtext, cacheInfo)
 	if err != nil {
 		return "", err
 	}
@@ -271,19 +273,10 @@ func insertDate(gemtext, date string) string {
 	return gemtext + published
 }
 
-// atomContent returns the XHTML of a post, from the cache if possible. The cache
-// is shared with the Bash version.
-func (s *Site) atomContent(path, gemtext, cacheVersion string) (string, error) {
+// atomContent returns the XHTML of a post, from the cache if the information
+// stored along with it is still the same. It's shared with the Bash version.
+func (s *Site) atomContent(path, gemtext, info string) (string, error) {
 	cachePath := s.path("cache") + strings.TrimPrefix(path, s.path("gemtext")) + ".atomcache"
-	// The output depends on the locale and time zone, so better ask ls
-	cmd := exec.Command("ls", "-l", path)
-	cmd.Env = s.session.Env
-	listing, err := cmd.Output()
-	if err != nil {
-		return "", commandError(err)
-	}
-	info := string(listing) + cacheVersion + "\n"
-
 	if cachedInfo, err := os.ReadFile(cachePath + ".info"); err == nil && string(cachedInfo) == info {
 		if content, err := os.ReadFile(cachePath); err == nil {
 			return string(content), nil
@@ -306,24 +299,58 @@ func (s *Site) atomContent(path, gemtext, cacheVersion string) (string, error) {
 	return content, replaceFile(cachePath+".info", info)
 }
 
-// cacheVersion must be the same as the one of atomfeed::_cache_version.
-func (s *Site) cacheVersion() (string, error) {
-	cssSum := "none"
-	if isFile(s.highlightCSS) {
-		css, err := os.ReadFile(s.highlightCSS)
-		if err != nil {
-			return "", err
-		}
-		cmd := exec.Command("cksum")
-		cmd.Stdin = bytes.NewReader(css)
-		out, err := cmd.Output()
-		if err != nil {
-			return "", commandError(err)
-		}
-		cssSum = strings.TrimSpace(string(out))
+// cacheInfos returns what the cached content of each post depends on. It must be
+// the same as the output of atomfeed::_cache_info.
+func (s *Site) cacheInfos(dir string, posts []string) (map[string]string, error) {
+	infos := map[string]string{}
+	if len(posts) == 0 {
+		return infos, nil
 	}
-	return fmt.Sprintf("renderer=2 domain=%s mastodon=%s highlight=%s css=%s",
-		s.domain, s.mastodonURI, s.sourceHighlight, cssSum), nil
+	hasCSS := isFile(s.highlightCSS)
+	var paths []string
+	for _, name := range posts {
+		paths = append(paths, dir+"/"+name)
+	}
+	if hasCSS {
+		paths = append(paths, s.highlightCSS)
+	}
+	sums, err := checksums(paths)
+	if err != nil {
+		return nil, err
+	}
+
+	cssSum := "none"
+	if hasCSS {
+		cssSum = sums[len(posts)]
+	}
+	for i, name := range posts {
+		infos[name] = fmt.Sprintf("%s\nrenderer=3 domain=%s mastodon=%s highlight=%s css=%s\n",
+			sums[i], s.domain, s.mastodonURI, s.sourceHighlight, cssSum)
+	}
+	return infos, nil
+}
+
+// checksums returns the checksum and size of the files, as printed by cksum. A
+// single process is sufficient for all of them.
+func checksums(paths []string) ([]string, error) {
+	cmd := exec.Command("cksum", append([]string{"--"}, paths...)...)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, commandError(err)
+	}
+	lines := render.Lines(string(out))
+	if len(lines) != len(paths) {
+		return nil, fmt.Errorf("unexpected output of cksum: %s", out)
+	}
+	for i, line := range lines {
+		fields := strings.SplitN(line, " ", 3)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("unexpected output of cksum: %s", line)
+		}
+		lines[i] = fields[0] + " " + fields[1]
+	}
+	return lines, nil
 }
 
 // absoluteLinks is as relative URLs seem to be a mess across Atom clients.
@@ -340,8 +367,11 @@ func (s *Site) absoluteLinks(html string) string {
 // htmlFeed converts the Gemtext Atom feed to the one of the HTML site.
 func (s *Site) htmlFeed() error {
 	data, err := os.ReadFile(s.path("gemtext", "gemfeed", "atom.xml"))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil // There is no Gemfeed
+	}
+	if err != nil {
+		return err
 	}
 	s.log.Info("atomfeed::convert_to_html", "Converting Gemtext Atom feed to HTML Atom feed")
 	path := s.path("html", "gemfeed", "atom.xml")

@@ -8,14 +8,15 @@ atomfeed::_cache_version () {
     if [ -f "$SOURCE_HIGHLIGHT_CSS" ]; then
         css_sum="$(cksum < "$SOURCE_HIGHLIGHT_CSS")"
     fi
-    echo "renderer=2 domain=$DOMAIN mastodon=$MASTODON_URI highlight=$SOURCE_HIGHLIGHT css=$css_sum"
+    echo "renderer=3 domain=$DOMAIN mastodon=$MASTODON_URI highlight=$SOURCE_HIGHLIGHT css=$css_sum"
 }
 
 # The cache is only valid as long as this information stays the same. Relies on
 # atom_cache_version of atomfeed::generate, as it is the same for all posts.
 atomfeed::_cache_info () {
     local -r gmi_file_path="$1"; shift
-    ls -l "$gmi_file_path"
+    # Not the modification time, edits may follow each other quickly
+    cksum < "$gmi_file_path"
     echo "$atom_cache_version"
 }
 
