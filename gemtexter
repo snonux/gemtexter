@@ -121,11 +121,12 @@ check_dependencies () {
     fi
 }
 
+# Without the Gemtext directory all the output would look obsolete and get removed.
 setup () {
-    if [ ! -d "$CONTENT_BASE_DIR" ]; then
+    if [ ! -d "$CONTENT_BASE_DIR/gemtext" ]; then
         cat <<END
-The content base directory, does not exist. Run the following to create it, it
-also adds some sample Gemtext content:
+The content directory $CONTENT_BASE_DIR/gemtext does not exist. Run the following
+to create it, it also adds some sample Gemtext content:
 
     mkdir -p $CONTENT_BASE_DIR/{md,html}
     git clone --branch content-gemtext https://codeberg.org/snonux/foo.zone $CONTENT_BASE_DIR/gemtext
@@ -171,12 +172,15 @@ main () {
             atomfeed::verify
             template::generate
             log INFO 'Generating feeds - this may will take a while'
-            gemfeed::generate &
-            atomfeed::generate &
-            notes::generate &
-            wait
+            # The pages are still generated when a feed is broken
+            local -a pids=()
+            gemfeed::generate & pids+=($!)
+            atomfeed::generate & pids+=($!)
+            notes::generate & pids+=($!)
+            generate::wait_for "${pids[@]}"
             generate::fromgmi html md
             template::suggester::toc
+            generate::exit_if_failed
             ;;
         --template)
             template::generate
@@ -201,6 +205,7 @@ main () {
         --draft)
             template::draft
             generate::draft html md
+            generate::exit_if_failed
             ;;
         --publish)
             $0 --generate

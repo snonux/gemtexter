@@ -24,6 +24,7 @@ var (
 func (s *Site) formats() error {
 	const callee = "generate::fromgmi"
 	s.log.Info(callee, "Generating %s from Gemtext", strings.Join(formats, " "))
+	start := time.Now() // So that changes made while generating aren't missed
 	s.force = s.forceRebuild || s.globalDepsChanged()
 	if err := s.htmlFeed(); err != nil {
 		return err
@@ -33,16 +34,19 @@ func (s *Site) formats() error {
 		return err
 	}
 
-	// Like in the Bash version, failing to copy or to remove a single file isn't
-	// a reason to stop.
-	s.logFailure(s.copyDocs(files))
-	s.logFailure(s.removeObsolete())
-	s.logFailure(s.theme())
+	s.noteFailure(s.copyDocs(files))
+	s.noteFailure(s.removeObsolete())
+	s.noteFailure(s.theme())
 	for _, format := range formats {
 		s.log.Info(callee, "%s can be found in %s now", format, s.path(format))
 	}
 	s.log.Info(callee, "You may want to commit all changes to version control!")
-	return touch(s.path(".gemtexter.lastgen"))
+	// Changes of global dependencies are still pending for the pages which were
+	// filtered out or failed.
+	if s.filter != "" || s.failed {
+		return nil
+	}
+	return touch(s.path(".gemtexter.lastgen"), start)
 }
 
 // globalDepsChanged checks for changes of files which affect all the pages.
@@ -87,7 +91,7 @@ func (s *Site) pages(sources []string) error {
 		s.log.Info(callee, "Generating output formats from %s", src)
 		return s.page(src, string(header), string(footer))
 	})
-	s.logFailure(err)
+	s.noteFailure(err)
 	s.log.Info(callee, "Converted %d Gemtext files (skipped %d unchanged)",
 		len(outdated), len(sources)-len(outdated))
 	return nil
@@ -209,7 +213,7 @@ func (s *Site) removeObsolete() error {
 	return nil
 }
 
-func touch(path string) error {
+func touch(path string, mtime time.Time) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o666)
 	if err != nil {
 		return err
@@ -217,6 +221,5 @@ func touch(path string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	now := time.Now()
-	return os.Chtimes(path, now, now)
+	return os.Chtimes(path, mtime, mtime)
 }

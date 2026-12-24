@@ -199,7 +199,9 @@ func (s *Site) topicIndex(dir, current string, topics []string, reverse bool) (s
 	for i, name := range names {
 		// There may be only the template of a new post yet. The duplicates of all
 		// other posts are removed below.
-		names[i] = strings.TrimSuffix(name, ".tpl")
+		if post, ok := strings.CutSuffix(name, ".gmi.tpl"); ok {
+			names[i] = post + ".gmi"
+		}
 	}
 	for _, topic := range topics {
 		pattern, err := regexp.Compile("(?i)" + regexp.QuoteMeta(topic) + `.*\.gmi$`)

@@ -31,6 +31,29 @@ generate::make_link () {
     fi
 }
 
+# Set to yes as soon as any background job fails
+declare GENERATE_FAILED=no
+
+# Wait for background jobs and remember when one of them fails, as a plain wait
+# ignores that. Doesn't return the failure, as calling a function in a condition
+# would disable errexit inside of it.
+generate::wait_for () {
+    local pid
+    for pid in "$@"; do
+        if ! wait "$pid"; then
+            GENERATE_FAILED=yes
+        fi
+    done
+}
+
+# To be called at the very end, so that e.g. --publish doesn't go on.
+generate::exit_if_failed () {
+    if [[ "$GENERATE_FAILED" == yes ]]; then
+        log ERROR 'Not everything could be generated, see above'
+        exit 2
+    fi
+}
+
 # Markdown internal href format, we use it also for HTML
 generate::internal_link_id () {
     local -r text="$1"; shift
@@ -90,7 +113,9 @@ generate::fromgmi_add_docs () {
     if [[ ! -d "$dest_dir" ]]; then
         mkdir -p "$dest_dir"
     fi
-    cp "$src" "$dest"
+    # An interrupted copy would be newer than the source, so never be repaired
+    cp "$src" "$dest.tmp"
+    mv "$dest.tmp" "$dest"
 }
 
 # Remove docs from output format which aren't present in Gemtext anymore. The
@@ -219,6 +244,11 @@ generate::fromgmi () {
     local -i num_doc_files=0
     local current_page
     local _force_rebuild=no
+    local -a pids=()
+    local -r sentinel="$CONTENT_BASE_DIR/.gemtexter.lastgen"
+
+    # Take the time now, so that changes made while generating aren't missed
+    touch "$sentinel.tmp"
 
     # Cap concurrent jobs to the number of CPU cores
     local -r max_jobs=$(( $(nproc 2>/dev/null || echo 4) ))
@@ -250,57 +280,70 @@ generate::fromgmi () {
         log INFO "Generating output formats from $src"
         for format in "$@"; do
             # Throttle: wait for a job slot before spawning
+            # (failures are handled by generate::wait_for below)
             while (( $(jobs -rp | wc -l) >= max_jobs )); do
-                wait -n
+                wait -n || true
             done
             generate::_to_output_format "$src" "$current_page" "$format" &
+            pids+=($!)
         done
     done < <(find "$CONTENT_BASE_DIR/gemtext" -type f -name \*.gmi)
 
-    wait
+    generate::wait_for "${pids[@]}"
     log INFO "Converted $num_gmi_files Gemtext files (skipped $num_skipped_files unchanged)"
 
     # Add non-.gmi files to html dir. The filters below work on the path relative
     # to the content, as the latter could be in a directory named e.g. foo.github.io.
     log VERBOSE "Adding other docs to $*"
 
-    while read -r src; do
-        num_doc_files=$(( num_doc_files + 1 ))
-        for format in "$@"; do
-            generate::fromgmi_add_docs "$CONTENT_BASE_DIR/gemtext/$src" "$format" &
-        done
-    done < <(find "$CONTENT_BASE_DIR/gemtext" -type f -printf '%P\n' | $GREP -E -v '(\.git.*|\.gmi|\.gmi\.tpl|atom.xml|\.tmp)$')
-    wait
+    local -a docs=()
+    mapfile -t docs < <(find "$CONTENT_BASE_DIR/gemtext" -type f -printf '%P\n' |
+        $GREP -E -v '(\.git.*|\.gmi|\.gmi\.tpl|atom.xml|\.tmp)$')
+    num_doc_files=${#docs[@]}
+    pids=()
+    for format in "$@"; do
+        for src in "${docs[@]}"; do
+            generate::fromgmi_add_docs "$CONTENT_BASE_DIR/gemtext/$src" "$format"
+        done &
+        pids+=($!)
+    done
+    generate::wait_for "${pids[@]}"
 
     log INFO "Added $num_doc_files other documents to each of $*"
 
     # Remove obsolete files from ./html/.
     # Note: The _config.yml is the config file for GitHub pages (md format).
     # Anoter note: The CNAME file is required by GitHub pages as well for custom domains.
+    pids=()
     for format in "$@"; do
-        find "$CONTENT_BASE_DIR/$format" -type f -printf '%P\n' |
-        $GREP -E -v '(\.git.*|_config.yml|CNAME|.domains|robots.txt|static|\.tmp)$'|
         while read -r src; do
             generate::fromgmi_cleanup_docs "$CONTENT_BASE_DIR/$format/$src" "$format"
-        done &
+        done < <(find "$CONTENT_BASE_DIR/$format" -type f -printf '%P\n' |
+            $GREP -E -v '(\.git.*|_config.yml|CNAME|.domains|robots.txt|static|\.tmp)$') &
+        pids+=($!)
     done
-    wait
+    generate::wait_for "${pids[@]}"
 
     # Add extra content
     for format in "$@"; do
         if [[ "$format" == html ]]; then
             log INFO "Adding HTML theme files "
             html::theme &
+            generate::wait_for $!
         fi
     done
-    wait
 
     for format in "$@"; do
         log INFO "$format can be found in $CONTENT_BASE_DIR/$format now"
     done
 
-    # Update sentinel file so next run can detect global dep changes
-    touch "$CONTENT_BASE_DIR/.gemtexter.lastgen"
+    # Update sentinel file so next run can detect global dep changes. But these
+    # are still pending for the pages which were filtered out or failed.
+    if [[ -z "$CONTENT_FILTER" && "$GENERATE_FAILED" == no ]]; then
+        mv "$sentinel.tmp" "$sentinel"
+    else
+        rm "$sentinel.tmp"
+    fi
 
     log INFO "You may want to commit all changes to version control!"
 }

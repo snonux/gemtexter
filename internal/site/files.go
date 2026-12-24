@@ -37,7 +37,7 @@ func readDir(dir string) []fs.DirEntry {
 	if err != nil {
 		return nil
 	}
-	defer d.Close()
+	defer func() { _ = d.Close() }() // Only reading
 	entries, _ := d.ReadDir(-1)
 	return entries
 }
@@ -149,13 +149,22 @@ func updateFromTmp(path string) error {
 	return os.Rename(tmp, path)
 }
 
-// copyFile is like cp, new files get the permissions of the source.
-func copyFile(src, dest string) (err error) {
+// copyFile copies the content and the permissions. It doesn't write in place, as
+// an incomplete copy would be newer than the source, so never be repaired.
+func copyFile(src, dest string) error {
+	tmp := dest + ".tmp"
+	if err := copyInPlace(src, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dest)
+}
+
+func copyInPlace(src, dest string) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }() // Only reading
 	info, err := in.Stat()
 	if err != nil {
 		return err

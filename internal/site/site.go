@@ -26,6 +26,7 @@ type Site struct {
 	filter   string // Only process files matching this, unless empty
 
 	force      bool            // Regenerate files which aren't outdated as well
+	failed     bool            // There was a failure which didn't stop the run
 	lintedXML  map[string]bool // Known to be valid, there is no need to check twice
 	dirMTimes  map[string]int64
 	numWorkers int
@@ -41,8 +42,9 @@ func New(session *shell.Session, log *logx.Logger, version, filter string) *Site
 	}
 }
 
-// ContentDirExists tells whether there is any content yet.
-func (s *Site) ContentDirExists() bool { return isDir(s.contentBaseDir) }
+// ContentDirExists tells whether there is any content yet. Without the Gemtext
+// directory all the output would look obsolete and get removed.
+func (s *Site) ContentDirExists() bool { return isDir(s.path("gemtext")) }
 
 // ContentBaseDir is where all the content is.
 func (s *Site) ContentBaseDir() string { return s.contentBaseDir }
@@ -88,16 +90,16 @@ func (s *Site) Generate() error {
 		return err
 	}
 	s.log.Info("main", "Generating feeds")
-	// Like in the Bash version, a broken feed doesn't stop the pages from being
-	// generated. The previous version of the feed stays in place.
+	// The pages are still generated when a feed is broken. The previous version of
+	// the feed stays in place.
 	for _, generate := range []func() error{s.gemfeed, s.atomFeed, s.notes} {
-		s.logFailure(generate())
+		s.noteFailure(generate())
 	}
 	if err := s.formats(); err != nil {
 		return err
 	}
 	s.suggestTOC()
-	return nil
+	return s.result()
 }
 
 // Templates only processes the templates.
@@ -150,7 +152,7 @@ func (s *Site) Drafts() error {
 			fmt.Println(path)
 		}
 	}
-	return nil
+	return s.result()
 }
 
 // PostPublish runs the hook for after publishing.
@@ -170,10 +172,21 @@ func (s *Site) runHook(path string) error {
 	return commandError(cmd.Run())
 }
 
-func (s *Site) logFailure(err error) {
+// noteFailure is for failures which don't stop the run right away.
+func (s *Site) noteFailure(err error) {
 	if err != nil {
+		s.failed = true
 		s.log.Error("main", "%v", err)
 	}
+}
+
+// result is to be called at the very end, so that e.g. --publish doesn't go on
+// when there was a failure.
+func (s *Site) result() error {
+	if s.failed {
+		return &shell.ExitError{Code: 2, Err: errors.New("not everything could be generated, see above")}
+	}
+	return nil
 }
 
 // commandError makes gotexter exit with the same code as a failed command.

@@ -9,6 +9,9 @@ import (
 func (s *Site) theme() error {
 	dir := s.path("html")
 	s.log.Info("html::theme", "Installing theme %s", s.themeDir)
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return err
+	}
 	if err := s.styles(dir); err != nil {
 		return err
 	}
