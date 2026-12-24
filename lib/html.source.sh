@@ -113,6 +113,7 @@ html::process_inline () {
 
 html::theme () {
     local -r html_base_dir="$CONTENT_BASE_DIR/html"
+    mkdir -p "$html_base_dir"
     log INFO "Installing theme $HTML_THEME_DIR"
 
     html::theme::styles "$html_base_dir"
@@ -228,8 +229,35 @@ html::source_highlight () {
     fi
 }
 
+# Add a suffix to an ID when it's in the given associative array already. Returns
+# it via the variable unique_id, as a sub-shell couldn't update the array.
+html::_make_unique () {
+    local -n _ids="$1"; shift
+    local -r base_id="$1"; shift
+    local -i number=1
+
+    unique_id="$base_id"
+    while [[ -n "${_ids[$unique_id]:-}" ]]; do
+        number=$(( number + 1 ))
+        unique_id="$base_id-$number"
+    done
+    _ids["$unique_id"]=yes
+}
+
+# Set unique_id to the ID of the heading an element of a ToC links to.
+html::list::_toc_id () {
+    local text="$1"; shift
+    while [[ "$text" == '⇢ '* ]]; do
+        text="${text#⇢ }"
+    done
+    html::_make_unique toc_ids "$(html::internal_link_id "$text")"
+}
+
+# Encode a list element. The ID is only required for elements of a ToC with
+# repeated headings.
 html::list::encode () {
     local text="$1"; shift
+    local -r toc_id="${1:-}"
 
     if [[ "$text" != '⇢ '* ]]; then
         # No ToC
@@ -250,7 +278,7 @@ html::list::encode () {
         : $(( toc_indent-- ))
     done
 
-    local -r id="$(html::internal_link_id "$text")"
+    local -r id="${toc_id:-$(html::internal_link_id "$text")}"
     echo "<a href='#$id'>$(html::encode "$text")</a>"
 }
 
@@ -266,16 +294,20 @@ html::fromgmi () {
     local bare_text=''
     local is_bare_empty=yes
     local language=''
+    # shellcheck disable=SC2034 # Used by html::_make_unique
     local -A heading_ids=()
-    local heading_id=''
-    local heading_base_id=''
+    # Same, but of the headings linked by the current list. A ToC has all headings
+    # in the same order, so that results into the same IDs.
+    local -A toc_ids=()
+    local unique_id=''
     local heading_marks=''
-    local -i heading_number=1
 
     while IFS='' read -r line || [[ -n "$line" ]]; do
         if [[ "$is_list" == yes ]]; then
             if [[ "$line" == '* '* ]]; then
-                echo "<li>$(html::list::encode "${line/\* /}")</li>" | html::process_inline
+                unique_id=''
+                [[ "$line" != '* ⇢ '* ]] || html::list::_toc_id "${line/\* /}"
+                echo "<li>$(html::list::encode "${line/\* /}" "$unique_id")</li>" | html::process_inline
                 continue
             fi
             is_list=no
@@ -308,8 +340,12 @@ $line"
         case "$line" in
             '* '*)
                 is_list=yes
+                # shellcheck disable=SC2034 # Used by html::_make_unique
+                toc_ids=()
+                unique_id=''
+                [[ "$line" != '* ⇢ '* ]] || html::list::_toc_id "${line/\* /}"
                 echo "<ul>"
-                echo "<li>$(html::list::encode "${line/\* /}")</li>" | html::process_inline
+                echo "<li>$(html::list::encode "${line/\* /}" "$unique_id")</li>" | html::process_inline
                 ;;
             '```'*)
                 # Extract language after the opening backticks and trim spaces
@@ -318,15 +354,8 @@ $line"
                 ;;
             '# '*|'## '*|'### '*)
                 heading_marks="${line%% *}"
-                heading_base_id="$(html::internal_link_id "${line#* }")"
-                heading_id="$heading_base_id"
-                heading_number=1
-                while [[ -n "${heading_ids[$heading_id]:-}" ]]; do
-                    heading_number=$(( heading_number + 1 ))
-                    heading_id="$heading_base_id-$heading_number"
-                done
-                heading_ids[$heading_id]=yes
-                html::make_heading "$line" "${#heading_marks}" "$heading_id" | html::process_inline
+                html::_make_unique heading_ids "$(html::internal_link_id "${line#* }")"
+                html::make_heading "$line" "${#heading_marks}" "$unique_id" | html::process_inline
                 ;;
             '> '*)
                 html::make_quote "$line" | html::process_inline
@@ -455,6 +484,11 @@ html::test () {
     assert::contains "$rendered_headings" "id='heading-2'"
     assert::equals "$(html::fromgmi <<< '## Repeat')" \
         "<h2 style='display: inline' id='repeat'>Repeat</h2><br />"
+
+    # Each ToC element links to its own heading, in every list
+    rendered_headings="$(html::fromgmi <<< $'* ⇢ Foo\n* ⇢ ⇢ Foo\n\n# Foo\n## Foo\n* ⇢ Foo')"
+    assert::equals "$($GREP -c "href='#foo'" <<< "$rendered_headings")" 2
+    assert::equals "$($GREP -c "href='#foo-2'" <<< "$rendered_headings")" 1
 
     # Verify all theme CSS files declare white-space: pre-wrap for pre blocks
     local css_file

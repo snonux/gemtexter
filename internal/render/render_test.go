@@ -103,3 +103,14 @@ func TestHighlight(t *testing.T) {
 		t.Errorf("unexpected fallback: %s", got)
 	}
 }
+
+// Each ToC element must link to its own heading, also when there are several
+// lists linking to the headings.
+func TestTOCOfRepeatedHeadings(t *testing.T) {
+	got := newTestRenderer("").HTML("* ⇢ Foo\n* ⇢ ⇢ Bar\n* ⇢ ⇢ Bar\n\n# Foo\n## Bar\n## Bar\n* ⇢ Bar\n")
+	for expected, count := range map[string]int{"href='#foo'": 1, "href='#bar'": 2, "href='#bar-2'": 1, "id='bar-2'": 1} {
+		if strings.Count(got, expected) != count {
+			t.Errorf("expected %q %d times in\n%s", expected, count, got)
+		}
+	}
+}

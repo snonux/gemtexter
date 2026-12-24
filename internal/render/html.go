@@ -25,6 +25,9 @@ type htmlPage struct {
 	parts      []func() string
 	text       strings.Builder
 	headingIDs map[string]bool
+	// Same, but of the headings linked by the current list. A table of contents
+	// has all headings in the same order, so that results into the same IDs.
+	tocIDs map[string]bool
 }
 
 // HTML converts Gemtext to XHTML.
@@ -58,9 +61,10 @@ func (r *Renderer) HTML(gemtext string) string {
 		case strings.HasPrefix(line, "* "):
 			if !isList {
 				isList = true
+				p.tocIDs = map[string]bool{}
 				p.write("<ul>")
 			}
-			p.write(inline("<li>" + listItem(line[2:]) + "</li>"))
+			p.write(inline("<li>" + p.listItem(line[2:]) + "</li>"))
 		default:
 			p.write(inline(p.line(line)))
 		}
@@ -115,15 +119,20 @@ func (p *htmlPage) line(line string) string {
 	return "<span>" + encode(line) + "</span><br />"
 }
 
-// heading takes care that IDs are unique, also when headings repeat.
-func (p *htmlPage) heading(line string) string {
-	marks, text, _ := strings.Cut(line, " ")
+// uniqueID returns the ID for a heading, which gets a suffix if it repeats.
+func uniqueID(known map[string]bool, text string) string {
 	base := htmlLinkID(text)
 	id := base
-	for n := 2; p.headingIDs[id]; n++ {
+	for n := 2; known[id]; n++ {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
-	p.headingIDs[id] = true
+	known[id] = true
+	return id
+}
+
+func (p *htmlPage) heading(line string) string {
+	marks, text, _ := strings.Cut(line, " ")
+	id := uniqueID(p.headingIDs, text)
 	level := len(marks)
 	return fmt.Sprintf("<h%d style='display: inline' id='%s'>%s</h%d><br />", level, id, encode(text), level)
 }
@@ -153,7 +162,7 @@ func (r *Renderer) link(line string) string {
 }
 
 // listItem links to the heading when it is an element of a table of contents.
-func listItem(text string) string {
+func (p *htmlPage) listItem(text string) string {
 	mark := tocMark + " "
 	if !strings.HasPrefix(text, mark) {
 		return encode(text)
@@ -163,7 +172,7 @@ func listItem(text string) string {
 		text = text[len(mark):]
 		indent++
 	}
-	return fmt.Sprintf("%s<a href='#%s'>%s</a>", strings.Repeat(mark, indent), htmlLinkID(text), encode(text))
+	return fmt.Sprintf("%s<a href='#%s'>%s</a>", strings.Repeat(mark, indent), uniqueID(p.tocIDs, text), encode(text))
 }
 
 // htmlLinkID differs from linkID as XHTML IDs must begin with a letter.
