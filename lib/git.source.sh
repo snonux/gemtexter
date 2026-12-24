@@ -53,6 +53,6 @@ git::_sync_all () {
     git push
     git status
 
-    cd -
+    cd - >/dev/null
 }
 
