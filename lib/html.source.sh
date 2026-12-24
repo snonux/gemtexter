@@ -146,7 +146,7 @@ html::theme::scripts () {
 }
 
 # Tell whether a preformatted block is an ASCII/box table, i.e. its first
-# line is a border such as "+-----+-----+". Such blocks are
+# non-blank line is a border such as "+-----+-----+". Such blocks are
 # column-aligned, so they must never be soft-wrapped by the browser (that
 # garbles the alignment, see the uptime stats page); themes style
 # pre.ascii-table to scroll horizontally instead.
@@ -154,7 +154,7 @@ html::is_ascii_table () {
     local -r bare_text="$1"; shift
     local first_line
 
-    first_line="$(head -n 1 <<< "$bare_text")"
+    first_line="$($SED -n '/[^[:space:]]/ { p; q; }' <<< "$bare_text")"
     [[ "$first_line" =~ ^[[:space:]]*\+[-=+]+\+[[:space:]]*$ ]]
 }
 
@@ -225,10 +225,16 @@ html::list::encode () {
 }
 
 # Convert Gemtext to HTML
+#
+# Nothing of the input may get lost: a line directly following a list is still
+# rendered, leading blank lines of a bare block are kept, a missing newline at
+# the end of the file is fine, and a list or bare block still open at the end of
+# the file gets closed.
 html::fromgmi () {
     local is_list=no
     local is_bare=no
     local bare_text=''
+    local is_bare_empty=yes
     local language=''
     local -A heading_ids=()
     local heading_id=''
@@ -236,24 +242,32 @@ html::fromgmi () {
     local heading_marks=''
     local -i heading_number=1
 
-    while IFS='' read -r line; do
+    while IFS='' read -r line || [[ -n "$line" ]]; do
         if [[ "$is_list" == yes ]]; then
-            if [[ "$line" == '* '* ]]; then  
+            if [[ "$line" == '* '* ]]; then
                 echo "<li>$(html::list::encode "${line/\* /}")</li>" | html::process_inline
-            else
-                is_list=no
-                echo "</ul><br />"
+                continue
             fi
-            continue
+            is_list=no
+            echo "</ul><br />"
+            # The blank line ending a list is already covered by the line break
+            # above. Any other line is content and still has to be rendered.
+            if [[ -z "$line" ]]; then
+                continue
+            fi
 
         elif [[ "$is_bare" == yes ]]; then
             if [[ "$line" == '```'* ]]; then
                 html::source_highlight "$bare_text" "$language"
                 is_bare=no
                 bare_text=''
+                is_bare_empty=yes
                 language=''
-            elif [ -z "$bare_text" ]; then
+            elif [[ "$is_bare_empty" == yes ]]; then
+                # Don't test for an empty bare_text here, it is also empty after
+                # a leading blank line, which would then get lost.
                 bare_text="$line"
+                is_bare_empty=no
             else
                 bare_text="$bare_text
 $line"
@@ -295,6 +309,12 @@ $line"
                 ;;
         esac
     done
+
+    if [[ "$is_list" == yes ]]; then
+        echo "</ul><br />"
+    elif [[ "$is_bare" == yes ]]; then
+        html::source_highlight "$bare_text" "$language"
+    fi
 }
 
 html::test () {
@@ -440,6 +460,24 @@ this
 </pre>'
 
     assert::equals "$(html::fromgmi <<< "$input_block")" "$output_block"
+
+    # A line directly following a list must not get lost, no matter its type
+    assert::equals "$(html::fromgmi <<< $'* foo\nbar')" \
+        $'<ul>\n<li>foo</li>\n</ul><br />\n<span>bar</span><br />'
+    assert::equals "$(html::fromgmi <<< $'* foo\n```\n* bar\n```')" \
+        $'<ul>\n<li>foo</li>\n</ul><br />\n<pre>\n* bar\n</pre>'
+    # ... but a blank one only ends the list
+    assert::equals "$(html::fromgmi <<< $'* foo\n\nbar')" \
+        $'<ul>\n<li>foo</li>\n</ul><br />\n<span>bar</span><br />'
+
+    # Leading blank lines of a bare block are part of its content
+    assert::equals "$(html::fromgmi <<< $'```\n\n\nfoo\n```')" $'<pre>\n\n\nfoo\n</pre>'
+
+    # Input ending without a newline, or within a list or a bare block
+    assert::equals "$(printf 'foo\nbar' | html::fromgmi)" \
+        $'<span>foo</span><br />\n<span>bar</span><br />'
+    assert::equals "$(html::fromgmi <<< '* foo')" $'<ul>\n<li>foo</li>\n</ul><br />'
+    assert::equals "$(html::fromgmi <<< $'```\nfoo')" $'<pre>\nfoo\n</pre>'
 
     # Trailing space after fence should not trigger source-highlight
     input_block='``` 
