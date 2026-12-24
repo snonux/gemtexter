@@ -129,7 +129,8 @@ html::theme::styles () {
         local override_source="$HTML_THEME_DIR/style-$(basename "$section_dir")-override.css"
         local override_dest="$section_dir/style-override.css"
         if [ ! -f "$override_source" ]; then
-            touch "$override_dest" # Empty override
+            # Truncate it, as there may still be the override of another theme
+            : > "$override_dest"
         else
             cp "$override_source" "$override_dest"
         fi
