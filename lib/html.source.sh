@@ -134,7 +134,7 @@ html::theme::styles () {
         else
             cp "$override_source" "$override_dest"
         fi
-    done < <(find "$html_base_dir" -mindepth 1 -maxdepth 1 -type d | $GREP -E -v '(\.git)')
+    done < <(find "$html_base_dir" -mindepth 1 -maxdepth 1 -type d ! -name '*.git*')
 }
 
 # Install theme webfonts, copying each configured font to the HTML output dir.

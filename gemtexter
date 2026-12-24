@@ -43,12 +43,15 @@ test -z "$FORCE_REBUILD" && FORCE_REBUILD=''
 set -euf -o pipefail
 
 if [[ -n "$CONFIG_FILE_PATH" ]]; then
-    source "$CONFIG_FILE_PATH"
+    ACTIVE_CONFIG_FILE="$CONFIG_FILE_PATH"
 elif [[ -f ~/.config/gemtexter.conf ]]; then
-    source ~/.config/gemtexter.conf
+    ACTIVE_CONFIG_FILE=~/.config/gemtexter.conf
 else
-    source ./gemtexter.conf
+    ACTIVE_CONFIG_FILE=./gemtexter.conf
 fi
+# Also used for detecting configuration changes, which force a full rebuild
+readonly ACTIVE_CONFIG_FILE
+source "$ACTIVE_CONFIG_FILE"
 
 if [ -f "$HTML_THEME_DIR/theme.conf" ]; then
     source "$HTML_THEME_DIR/theme.conf"

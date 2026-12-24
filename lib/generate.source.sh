@@ -60,12 +60,26 @@ generate::extract_title () {
     $SED -n '/^# / { s/# //; p; q; }' "$file" | tr '"' "'"
 }
 
+# Path of the output file for a given file of the gemtext directory. Only looks
+# at the path below of the content directory, as the content directory itself may
+# contain anything, e.g. 'gemtext', 'md' or '.gmi'.
+generate::output_path () {
+    local -r src="$1"; shift
+    local -r format="$1"; shift
+    local dest="$CONTENT_BASE_DIR/$format${src#"$CONTENT_BASE_DIR/gemtext"}"
+
+    if [[ "$dest" == *.gmi ]]; then
+        dest="${dest%.gmi}.$format"
+    fi
+    echo "$dest"
+}
+
 # Add other docs (e.g. images, videos) from Gemtext to output format.
 # Skips copying if the output file already exists and is newer than the source.
 generate::fromgmi_add_docs () {
     local -r src="$1"; shift
     local -r format="$1"; shift
-    local -r dest=${src/gemtext/$format}
+    local -r dest="$(generate::output_path "$src" "$format")"
     local -r dest_dir=$(dirname "$dest")
 
     # Skip if output already exists and is newer than source
@@ -79,14 +93,16 @@ generate::fromgmi_add_docs () {
     cp "$src" "$dest"
 }
 
-# Remove docs from output format which aren't present in Gemtext anymore.
+# Remove docs from output format which aren't present in Gemtext anymore. The
+# source is either a .gmi file, or the very same file (e.g. an image, but also a
+# .md or .html file).
 generate::fromgmi_cleanup_docs () {
     local -r src="$1"; shift
     local -r format="$1"; shift
-    local dest=${src/.$format/.gmi}
-    dest=${dest/$format/gemtext}
+    local -r gemtext="$CONTENT_BASE_DIR/gemtext${src#"$CONTENT_BASE_DIR/$format"}"
 
-    if [[ ! -f "$dest" ]]; then
+    if [[ ! -f "$gemtext" ]] &&
+        [[ "$gemtext" != *."$format" || ! -f "${gemtext%."$format"}.gmi" ]]; then
         rm "$src"
     fi
 }
@@ -97,9 +113,8 @@ generate::_to_output_format () {
     local -r current_page="$1"; shift
     local -r format="$1"; shift
 
-    local dest=${src/gemtext/$format}
-    dest=${dest/.gmi/.$format}
-    local dest_dir=$(dirname "$dest")
+    local -r dest="$(generate::output_path "$src" "$format")"
+    local -r dest_dir=$(dirname "$dest")
 
     local title=$(generate::extract_title "$src")
     if [[ -z "$title" ]]; then
@@ -118,12 +133,15 @@ generate::_to_output_format () {
         if [ -f "${HTML_JS_SCRIPT:-}" ]; then
             script="$(basename "$HTML_JS_SCRIPT")"
         fi
-        if [[ "$CONTENT_BASE_DIR/html" != "$(dirname "$dest")" ]]; then
+        # One ../ per sub-directory
+        local sub_path="${dest#"$CONTENT_BASE_DIR/html/"}"
+        while [[ "$sub_path" == */* ]]; do
+            sub_path="${sub_path#*/}"
             stylesheet="../$stylesheet"
             if [ -n "$script" ]; then
                 script="../$script"
             fi
-        fi
+        done
 
         # Only expand the placeholders of the header and the footer, the content
         # may legitimately contain them as text.
@@ -162,7 +180,8 @@ generate::_check_global_deps () {
     fi
 
     local dep
-    for dep in "$HTML_HEADER" "$HTML_FOOTER" "$HTML_CSS_STYLE" "${HTML_JS_SCRIPT:-}" ./gemtexter.conf; do
+    for dep in "$HTML_HEADER" "$HTML_FOOTER" "$HTML_CSS_STYLE" "${HTML_JS_SCRIPT:-}" \
+               "$SOURCE_HIGHLIGHT_CSS" "$HTML_THEME_DIR/theme.conf" "$ACTIVE_CONFIG_FILE"; do
         if [[ -f "$dep" ]] && [[ "$dep" -nt "$sentinel" ]]; then
             log INFO "Global dependency $dep changed, forcing full rebuild"
             _force_rebuild=yes
@@ -184,8 +203,7 @@ generate::_is_fresh () {
 
     local format dest
     for format in "$@"; do
-        dest=${src/gemtext/$format}
-        dest=${dest/.gmi/.$format}
+        dest="$(generate::output_path "$src" "$format")"
         if [[ ! -f "$dest" ]] || [[ "$src" -nt "$dest" ]]; then
             return 1
         fi
@@ -226,7 +244,8 @@ generate::fromgmi () {
             continue
         fi
 
-        current_page=$($SED "s|$CONTENT_BASE_DIR/gemtext||;"'s/.gmi$//;' <<< "$src")
+        current_page="${src#"$CONTENT_BASE_DIR/gemtext"}"
+        current_page="${current_page%.gmi}"
         num_gmi_files=$(( num_gmi_files + 1 ))
         log INFO "Generating output formats from $src"
         for format in "$@"; do
@@ -241,15 +260,16 @@ generate::fromgmi () {
     wait
     log INFO "Converted $num_gmi_files Gemtext files (skipped $num_skipped_files unchanged)"
 
-    # Add non-.gmi files to html dir.
+    # Add non-.gmi files to html dir. The filters below work on the path relative
+    # to the content, as the latter could be in a directory named e.g. foo.github.io.
     log VERBOSE "Adding other docs to $*"
 
     while read -r src; do
         num_doc_files=$(( num_doc_files + 1 ))
         for format in "$@"; do
-            generate::fromgmi_add_docs "$src" "$format" &
+            generate::fromgmi_add_docs "$CONTENT_BASE_DIR/gemtext/$src" "$format" &
         done
-    done < <(find "$CONTENT_BASE_DIR/gemtext" -type f | $GREP -E -v '(\.git.*|\.gmi|\.gmi\.tpl|atom.xml|\.tmp)$')
+    done < <(find "$CONTENT_BASE_DIR/gemtext" -type f -printf '%P\n' | $GREP -E -v '(\.git.*|\.gmi|\.gmi\.tpl|atom.xml|\.tmp)$')
     wait
 
     log INFO "Added $num_doc_files other documents to each of $*"
@@ -258,10 +278,10 @@ generate::fromgmi () {
     # Note: The _config.yml is the config file for GitHub pages (md format).
     # Anoter note: The CNAME file is required by GitHub pages as well for custom domains.
     for format in "$@"; do
-        find "$CONTENT_BASE_DIR/$format" -type f |
+        find "$CONTENT_BASE_DIR/$format" -type f -printf '%P\n' |
         $GREP -E -v '(\.git.*|_config.yml|CNAME|.domains|robots.txt|static|\.tmp)$'|
         while read -r src; do
-            generate::fromgmi_cleanup_docs "$src" "$format" 
+            generate::fromgmi_cleanup_docs "$CONTENT_BASE_DIR/$format/$src" "$format"
         done &
     done
     wait
@@ -301,6 +321,11 @@ generate::draft () {
 generate::test () {
     local text="I can't believe it!"
     assert::equals "$(generate::internal_link_id "$text")" 'i-can-t-believe-it'
+
+    assert::equals "$(generate::output_path "$CONTENT_BASE_DIR/gemtext/a/gemtext.gmi" html)" \
+        "$CONTENT_BASE_DIR/html/a/gemtext.html"
+    assert::equals "$(generate::output_path "$CONTENT_BASE_DIR/gemtext/a.gmi.png" md)" \
+        "$CONTENT_BASE_DIR/md/a.gmi.png"
 
     # Test generate::safe_overwrite: dest does not exist, tmp should be moved
     local tmp_dir=$(mktemp -d)

@@ -73,7 +73,7 @@ atomfeed::_publishing_date () {
 # Retrieve the core content as XHTML of the blog post.
 atomfeed::content () {
     local -r gmi_file_path="$1"; shift
-    local -r cache_file_path="${gmi_file_path/gemtext/cache}.atomcache"
+    local -r cache_file_path="$CONTENT_BASE_DIR/cache${gmi_file_path#"$CONTENT_BASE_DIR/gemtext"}.atomcache"
 
     atomfeed::_from_cache "$gmi_file_path" "$cache_file_path" ||
         atomfeed::_make_cache "$gmi_file_path" "$cache_file_path"
