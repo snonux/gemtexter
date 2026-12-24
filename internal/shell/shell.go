@@ -89,20 +89,20 @@ func (s *Session) startWithPipes() error {
 	if err != nil {
 		return err
 	}
-	defer requestsR.Close()
+	defer func() { _ = requestsR.Close() }() // Only Bash needs this end
 	repliesR, repliesW, err := os.Pipe()
 	if err != nil {
-		requestsW.Close()
+		_ = requestsW.Close()
 		return err
 	}
-	defer repliesW.Close()
+	defer func() { _ = repliesW.Close() }() // Only Bash needs this end
 
 	s.requests, s.replies = requestsW, repliesR
 	s.reader = bufio.NewReader(repliesR)
 	s.cmd.ExtraFiles = []*os.File{requestsR, repliesW}
 	if err := s.cmd.Start(); err != nil {
-		requestsW.Close()
-		repliesR.Close()
+		_ = requestsW.Close()
+		_ = repliesR.Close()
 		return fmt.Errorf("unable to start bash: %w", err)
 	}
 	return nil
@@ -175,8 +175,8 @@ func (s *Session) Close() error {
 	if s.cmd == nil {
 		return nil
 	}
-	s.requests.Close()
-	s.replies.Close()
+	_ = s.requests.Close()
+	_ = s.replies.Close()
 	err := s.cmd.Wait()
 	s.cmd = nil
 	return err

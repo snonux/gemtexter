@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"git.buetow.org/gotexter/internal/version"
 )
 
 // The version is part of the generated pages, so it must not differ.
@@ -13,8 +15,8 @@ func TestSameVersionAsBash(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		"declare -r VERSION=" + Version + "\n",
-		"declare -r VERSION_DESCR='" + VersionDescr + "'\n",
+		"declare -r VERSION=" + version.Version + "\n",
+		"declare -r VERSION_DESCR='" + version.Descr + "'\n",
 	} {
 		if !strings.Contains(string(script), line) {
 			t.Errorf("expected ./gemtexter to contain %q", line)

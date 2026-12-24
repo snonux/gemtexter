@@ -10,12 +10,7 @@ import (
 	"git.buetow.org/gotexter/internal/logx"
 	"git.buetow.org/gotexter/internal/shell"
 	"git.buetow.org/gotexter/internal/site"
-)
-
-// These must be the same as in ./gemtexter, as the version is part of the HTML.
-const (
-	Version      = "3.0.1"
-	VersionDescr = "develop"
+	"git.buetow.org/gotexter/internal/version"
 )
 
 const help = `%[1]s's possible arguments:
@@ -37,8 +32,8 @@ Example:
     %[1]s --generate
 `
 
-const setupHelp = `The content base directory, does not exist. Run the following to create it, it
-also adds some sample Gemtext content:
+const setupHelp = `The content directory %[1]s/gemtext does not exist. Run the following
+to create it, it also adds some sample Gemtext content:
 
     mkdir -p %[1]s/{md,html}
     git clone --branch content-gemtext https://codeberg.org/snonux/foo.zone %[1]s/gemtext
@@ -74,7 +69,7 @@ func Run(args []string) int {
 
 // parseArgs takes the action, optionally --force, and the content filter.
 func parseArgs(args []string) shell.Options {
-	opts := shell.Options{Version: Version, VersionDescr: VersionDescr}
+	opts := shell.Options{Version: version.Version, VersionDescr: version.Descr}
 	next := func() (arg string) {
 		if len(args) > 0 {
 			arg, args = args[0], args[1:]
@@ -95,17 +90,28 @@ func run(program string, opts shell.Options, log *logx.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer session.Close()
+	// By now, any failure of Bash has been reported
+	defer func() { _ = session.Close() }()
 	log.Verbose = session.Vars["LOG_VERBOSE"] != ""
 
-	version := fmt.Sprintf("Gemtexter %s-%s", opts.Version, opts.VersionDescr)
-	newSite := func(filter string) *site.Site { return site.New(session, log, version, filter) }
+	generator := fmt.Sprintf("Gemtexter %s-%s", opts.Version, opts.VersionDescr)
+	newSite := func(filter string) *site.Site { return site.New(session, log, generator, filter) }
 	s := newSite(opts.Filter)
 	if !s.ContentDirExists() {
 		fmt.Printf(setupHelp, s.ContentBaseDir(), program)
 		return &shell.ExitError{Code: 1}
 	}
 
+	if opts.Arg == "--publish" {
+		// Always publish everything, so there is no filter
+		s = newSite("")
+		return steps(s.Generate, s.Verify, s.GitAdd, s.GitSync, s.PostPublish)
+	}
+	return dispatch(program, opts, s)
+}
+
+// dispatch runs the action given on the command line.
+func dispatch(program string, opts shell.Options, s *site.Site) error {
 	switch opts.Arg {
 	case "--test":
 		return runTests()
@@ -130,10 +136,6 @@ func run(program string, opts shell.Options, log *logx.Logger) error {
 		return nil
 	case "--draft":
 		return s.Drafts()
-	case "--publish":
-		// Always publish everything, so there is no filter
-		s = newSite("")
-		return steps(s.Generate, s.Verify, s.GitAdd, s.GitSync, s.PostPublish)
 	default:
 		fmt.Printf(help, program)
 		return nil

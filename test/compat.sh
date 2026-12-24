@@ -8,6 +8,7 @@
 #     ./test/compat.sh FILTER      Only the scenarios matching the filter
 #     ./test/compat.sh --site DIR  Forced rebuild of a copy of a whole site. DIR is
 #                                  the content directory, needs ./gemtexter.conf.
+#                                  Set TMPDIR if /tmp is too small for two copies.
 #
 # Nothing outside of a temporary directory is modified. The commands curl, task,
 # date and sort -R are replaced, as their output would always differ.
@@ -84,7 +85,6 @@ manifest () {
     while IFS= read -r file; do
         case "$file" in
             *atom.xml) sum="$(sed 3d "$file" | md5sum)" ;;
-            *.atomcache.info) sum="$(tail -n 1 "$file")" ;; # The other line has the time
             *) sum="$(md5sum < "$file")" ;;
         esac
         printf '%s %s %s\n' "${file#"$dir"}" "$(stat -c %a "$file")" "$sum"
@@ -196,6 +196,13 @@ define_scenarios () {
     scenario no_content 'rm -r "$content"' './gemtexter --generate'
     scenario c_locale ':' 'LC_ALL=C ./gemtexter --generate --force'
     scenario missing_tools ':' "PATH='$WORK/stubs:$WORK/mintools' ./gemtexter --generate --force"
+    scenario no_gemtext 'mv "$content/gemtext" "$content/elsewhere"' './gemtexter --generate'
+    scenario failing_page 'mkdir "$content/md/notes/alpha.md.tmp"' './gemtexter --generate --force'
+    scenario filter_theme 'echo "<!-- new -->" >> extras/html/themes/focused-mono/header.html.part' \
+        './gemtexter --draft && ./gemtexter --generate'
+    scenario git_ignored 'make_repos "$content"; touch "$content/gemtext/foo.ignored"' './gemtexter --git'
+    scenario git_failing 'make_repos "$content"; printf "#!/bin/sh\nexit 1\n" > "$content/html/.git/hooks/pre-commit"
+        chmod +x "$content/html/.git/hooks/pre-commit"' './gemtexter --publish'
     scenario git 'make_repos "$content"' 'GIT_COMMIT_MESSAGE="Some message" ./gemtexter --git'
     scenario publish 'make_repos "$content"; make_hooks' './gemtexter --publish'
     scenario failing_hook 'make_hooks; echo "exit 7" >> pre_hook.sh' './gemtexter --generate'
