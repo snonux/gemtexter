@@ -67,12 +67,13 @@ atomfeed::generate () {
         log INFO 'This may take a while with an empty cache....'
     fi
 
+    # The subtitle is free text, encode it as e.g. a bare & is invalid XML.
     cat <<ATOMHEADER > "$atom_file.tmp"
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
     <updated>$($DATE $DATE_FORMAT)</updated>
     <title>$DOMAIN feed</title>
-    <subtitle>$SUBTITLE</subtitle>
+    <subtitle>$(html::encode "$SUBTITLE")</subtitle>
     <link href="gemini://$DOMAIN/gemfeed/atom.xml" rel="self" />
     <link href="gemini://$DOMAIN/" />
     <id>gemini://$DOMAIN/</id>
@@ -146,17 +147,21 @@ atomfeed::_entry () {
     fi
     assert::not_empty publishing_date "$date"
 
+    # Only the content is encoded already. Encode the other free text here, as e.g.
+    # a bare & is invalid XML. All that html::encode generates is valid XML, too.
+    local -r post_uri="gemini://$DOMAIN/gemfeed/$(html::encode "$gmi_file")"
+
     cat <<ATOMENTRY >> "$tmp_atom_file"
     <entry>
-        <title>$title</title>
-        <link href="gemini://$DOMAIN/gemfeed/$gmi_file" />
-        <id>gemini://$DOMAIN/gemfeed/$gmi_file</id>
+        <title>$(html::encode "$title")</title>
+        <link href="$post_uri" />
+        <id>$post_uri</id>
         <updated>$date</updated>
         <author>
-            <name>$AUTHOR</name>
-            <email>$EMAIL</email>
+            <name>$(html::encode "$AUTHOR")</name>
+            <email>$(html::encode "$EMAIL")</email>
         </author>
-        <summary>$summary</summary>
+        <summary>$(html::encode "$summary")</summary>
         <content type="xhtml">
             <div xmlns="http://www.w3.org/1999/xhtml">
                 $content
@@ -219,4 +224,35 @@ atomfeed::_insert_date () {
     if [ -f "$gmi_file_path.tpl" ]; then
         atomfeed::_insert_date "$date" "$gmi_file_path.tpl"
     fi
+}
+
+# Generate a feed with an ampersand in all of its free text metadata.
+atomfeed::test () {
+    local -r tmp_dir=$(mktemp -d)
+    local -r gemfeed_dir="$tmp_dir/gemtext/gemfeed"
+
+    mkdir -p "$gemfeed_dir"
+    touch "$tmp_dir/gemtext/index.gmi"
+    printf '%s\n' '# Tea & coffee' '' '> Published at 2024-01-01T00:00:00+00:00' '' \
+        'Coffee & tea' > "$gemfeed_dir/2024-01-01-tea-&-coffee.gmi"
+
+    # The config is readonly in this process, so use a new one to override it. An
+    # empty config file makes it take all the other settings from the environment.
+    env CONFIG_FILE_PATH=/dev/null CONTENT_BASE_DIR="$tmp_dir" SUBTITLE='Milk & sugar' \
+        AUTHOR='Tea & Co' EMAIL='tea&co@example.org' "$0" --feed >/dev/null
+
+    # The tags tell the metadata apart from the same text in the XHTML body.
+    local -r feed="$(cat "$gemfeed_dir/atom.xml")"
+    local -r post="gemini://$DOMAIN/gemfeed/2024-01-01-tea-&amp;-coffee.gmi"
+    assert::contains "$feed" '<subtitle>Milk &amp; sugar</subtitle>'
+    assert::contains "$feed" '<title>Tea &amp; coffee</title>'
+    assert::contains "$feed" "<link href=\"$post\" />"
+    assert::contains "$feed" "<id>$post</id>"
+    assert::contains "$feed" '<name>Tea &amp; Co</name>'
+    assert::contains "$feed" '<email>tea&amp;co@example.org</email>'
+    assert::contains "$feed" '<summary>Coffee &amp; tea</summary>'
+    # Negative: the XHTML body is encoded already and must not be encoded twice.
+    assert::contains "$feed" '<span>Coffee &amp; tea</span>'
+
+    rm -rf "$tmp_dir"
 }

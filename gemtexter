@@ -148,6 +148,7 @@ main () {
         --test)
             LOG_VERBOSE=yes
             assert::shellcheck
+            atomfeed::test
             generate::test
             template::test
             html::test
