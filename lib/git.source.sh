@@ -26,13 +26,16 @@ git::_add_all () {
     local -r pwd="$(pwd)"
     cd "$content_dir" || log PANIC "Unable to chdir to $content_dir"
 
-    find . -type f -not -path '*/\.git*' | while read -r file; do
-        git add "$file"
-    done
+    # Leave out .gitignore, .gitmodules and so on, also in sub-directories
+    git add . ':(exclude,glob)**/.git*' ':(exclude,glob)**/.git*/**'
 
     local -r format="$(basename "$content_dir")"
-    if ! git commit -a -m "$message for $format"; then
+    local changes
+    changes="$(git status --porcelain --untracked-files=no)"
+    if [ -z "$changes" ]; then
         log INFO 'Nothing new to be added'
+    else
+        git commit -a -m "$message for $format"
     fi
 
     cd "$pwd"
