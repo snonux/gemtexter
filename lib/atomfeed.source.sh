@@ -105,7 +105,7 @@ atomfeed::generate () {
 <feed xmlns="http://www.w3.org/2005/Atom">
     <updated>$($DATE $DATE_FORMAT)</updated>
     <title>$DOMAIN feed</title>
-    <subtitle>$SUBTITLE</subtitle>
+    <subtitle>$(html::encode_text "$SUBTITLE")</subtitle>
     <link href="gemini://$DOMAIN/gemfeed/atom.xml" rel="self" />
     <link href="gemini://$DOMAIN/" />
     <id>gemini://$DOMAIN/</id>
@@ -186,7 +186,7 @@ atomfeed::_entry () {
         <id>gemini://$DOMAIN/gemfeed/$gmi_file</id>
         <updated>$date</updated>
         <author>
-            <name>$AUTHOR</name>
+            <name>$(html::encode_text "$AUTHOR")</name>
             <email>$EMAIL</email>
         </author>
         <summary>$(html::encode_text "$summary")</summary>
