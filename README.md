@@ -51,7 +51,7 @@ Some differences to be aware of:
 * The order of the log messages differs.
 * Templates which only use `template::inline::toc`, `template::inline::index` and `template::inline::rindex` are processed without starting Bash.
 
-Any change must be made in both versions. `./test/compat.sh` runs both with a small test site and compares the results. Use `./test/compat.sh --site ../foo.zone-content` for comparing them with (a copy of) a whole site.
+Any change must be made in both versions. `./test/compat.sh` runs both with a small test site and compares the results. Use `./test/compat.sh --site ../foo.zone-content` for comparing them with (a copy of) a whole site. As that can't notice bugs which are in both versions, there are also end-to-end tests: `go test ./...` runs them for `gotexter`, and `GEMTEXTER_TEST_BASH=1 go test ./internal/cli` for the Bash version.
 
 ## Why Bash?
 
