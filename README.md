@@ -34,6 +34,25 @@ These are the requirements for running the `gemtexter` static site generator scr
 
 The script is tested on a recent Fedora Linux. For *BSD or macOS, you would need to install GNU Sed, GNU Date, GNU Grep and a newer version of Bash.
 
+## gotexter, the fast one
+
+`gotexter` is a Go version of Gemtexter. It takes the same arguments and configuration, and generates the same output, but a full rebuild takes a second instead of a minute. Both versions are maintained in parallel, so use whichever you prefer:
+
+```
+go build ./cmd/gotexter
+./gotexter --generate
+```
+
+Run it in the directory of this repository, as it uses the same `gemtexter.conf` and themes. Bash is still required, as the configuration and the templates are Bash code. `source-highlight`, `xmllint` and `git` are optional as well. All other tools are only needed by templates which use them.
+
+Some differences to be aware of:
+
+* `--test` runs the Go unit tests.
+* The order of the log messages differs.
+* Templates which only use `template::inline::toc`, `template::inline::index` and `template::inline::rindex` are processed without starting Bash.
+
+Any change must be made in both versions. `./test/compat.sh` runs both with a small test site and compares the results. Use `./test/compat.sh --site ../foo.zone-content` for comparing them with (a copy of) a whole site.
+
 ## Why Bash?
 
 This project is too complex for a Bash script. Writing it in Bash was to try out how maintainable a "larger" Bash script could be. It's still pretty maintainable and helps me try new Bash tricks here and then!

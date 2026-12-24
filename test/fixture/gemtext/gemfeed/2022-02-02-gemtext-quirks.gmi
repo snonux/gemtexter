@@ -1,0 +1,57 @@
+# Gemtext Quirks
+
+> Published at 2022-02-02T00:00:00+00:00
+
+Ääh, umlauts first. ⇢ Arrows, too.
+
+=> https://example.org/?a=1&b=2
+=> https://example.org/foo'bar.png it's "an" image
+=> ./img/pic&1.png
+=> ./img/pic.gif   Several   blanks  
+=> 2021-05-01-bash-golf-part-1.gmi#same-heading
+=> gemini://example.org/foo.gmi
+=> https://fosstodon.org/@fixture Me
+=> 
+=>no blank
+> quote <with> 'things'
+>no blank
+*no blank
+####### many
+#no blank
+  leading blanks
+	tab
+
++ no list
+
+```
+
+leading blank
+=> no link
+* ⇢ no toc
+```
+
+```
++-----+------+
+| Pos | Host |
++-----+------+
+```
+
+```nosuchlanguage
+fallback & <escape>
+```
+
+```AUTO
+foo
+```
+
+```  python  
+def foo(): return "<bar>"
+```
+
+```
+```
+
+%%TITLE%% is no placeholder here
+
+=> ./img/pic.gif
+* list at the end

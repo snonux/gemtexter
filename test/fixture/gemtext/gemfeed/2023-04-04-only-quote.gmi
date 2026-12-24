@@ -1,0 +1,7 @@
+# Only a quote
+
+> Published at 2023-04-04T00:00:00+00:00
+
+>   Quoted "summary"
+
+=> ./img/pic.gif pic
