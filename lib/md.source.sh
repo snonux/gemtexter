@@ -33,7 +33,18 @@ md::make_toc_link () {
 
 # Convert Gemtext to Markdown.
 md::fromgmi () {
-    while IFS='' read -r line; do
+    local is_bare=no
+
+    while IFS='' read -r line || [[ -n "$line" ]]; do
+        # Bare blocks are Markdown already. Whatever looks like a link in there
+        # (e.g. the output of irb) is not one.
+        if [[ "$line" == '```'* ]]; then
+            [[ "$is_bare" == yes ]] && is_bare=no || is_bare=yes
+        elif [[ "$is_bare" == yes ]]; then
+            printf '%s\n' "$line"
+            continue
+        fi
+
         case "$line" in
             '=> '*)
                 generate::make_link md "$line"
@@ -43,7 +54,8 @@ md::fromgmi () {
                 md::make_toc_link "${line/\* /}"
                 ;;
             *)
-                echo "$line"
+                # Not echo, as it would swallow lines such as '-n'
+                printf '%s\n' "$line"
                 ;;
         esac
     done
@@ -70,4 +82,12 @@ md::test () {
     line='=> http://example.org/image.png Image description'
     assert::equals "$(generate::make_link md "$line")" \
         '[![Image description](http://example.org/image.png "Image description")](http://example.org/image.png)  '
+
+    # Bare blocks must be left alone
+    local -r block=$'```\n=> foo.gmi bar\n* ⇢ baz\n```'
+    assert::equals "$(md::fromgmi <<< "$block")" "$block"
+    assert::equals "$(md::fromgmi <<< "$block"$'\n=> foo.gmi bar')" "$block"$'\n[bar](foo.md)  '
+
+    # Neither echo options nor a missing newline at the end may eat a line
+    assert::equals "$(printf -- '-n\nfoo' | md::fromgmi)" $'-n\nfoo'
 }

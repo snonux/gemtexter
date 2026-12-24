@@ -139,7 +139,8 @@ generate::_to_output_format () {
                  s|%%SCRIPT%%|$script|g;" "$dest.tmp"
 
     elif [[ "$format" == md ]]; then
-        md::fromgmi < "$src" >> "$dest.tmp"
+        # Don't append, there may be a left over .tmp file of an aborted run.
+        md::fromgmi < "$src" > "$dest.tmp"
 
     else
         log ERROR "Unknown output format '$format'"
