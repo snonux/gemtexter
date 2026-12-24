@@ -1,5 +1,24 @@
 # TODO: Idea, could also cache .html and .md files, so they don't need to be re-generated
 # every time! So the caching can be more generic.
+
+# Whatever the cached content depends on, besides of the Gemtext file. Increase
+# the renderer number when the resulting XHTML changes.
+atomfeed::_cache_version () {
+    local css_sum=none
+    if [ -f "$SOURCE_HIGHLIGHT_CSS" ]; then
+        css_sum="$(cksum < "$SOURCE_HIGHLIGHT_CSS")"
+    fi
+    echo "renderer=2 domain=$DOMAIN mastodon=$MASTODON_URI highlight=$SOURCE_HIGHLIGHT css=$css_sum"
+}
+
+# The cache is only valid as long as this information stays the same. Relies on
+# atom_cache_version of atomfeed::generate, as it is the same for all posts.
+atomfeed::_cache_info () {
+    local -r gmi_file_path="$1"; shift
+    ls -l "$gmi_file_path"
+    echo "$atom_cache_version"
+}
+
 atomfeed::_from_cache () {
     local -r gmi_file_path="$1"; shift
     local -r cache_file_path="$1"; shift
@@ -7,7 +26,7 @@ atomfeed::_from_cache () {
     if [ ! -f "${cache_file_path}.info" ]; then
         # No cache there.
         return 1
-    elif ! diff "${cache_file_path}.info" <(ls -l "$gmi_file_path") >/dev/null; then
+    elif ! diff "${cache_file_path}.info" <(atomfeed::_cache_info "$gmi_file_path") >/dev/null; then
         # Need to refresh the cache.
         return 1
     fi
@@ -27,15 +46,28 @@ atomfeed::_make_cache () {
         mkdir -p "$cache_file_dir"
     fi
 
-    # sed: Remove all before the first header
-    # sed: Make HTML links absolute, Atom relative URLs feature seems a mess
-    # across different Atom clients.
+    # sed: Remove the link back to the main site
     html::fromgmi < <($SED '/Go back to the main site/d' "$gmi_file_path") |
-    $SED "s|href=\"\./|href=\"https://$DOMAIN/gemfeed/|g;
-          s|src=\"\./|src=\"https://$DOMAIN/gemfeed/|g;" |
+    atomfeed::_absolute_links |
     tee "$cache_file_path"
 
-    ls -l "$gmi_file_path" > "${cache_file_path}.info"
+    atomfeed::_cache_info "$gmi_file_path" > "${cache_file_path}.info"
+}
+
+# Make HTML links absolute, Atom relative URLs feature seems a mess across
+# different Atom clients. Only looks at real tags (html.source.sh uses single
+# quotes for the attributes), so that code samples are left alone.
+atomfeed::_absolute_links () {
+    $SED -E "s#(<a [^>]*href='|<img [^>]*src=')\./#\1https://$DOMAIN/gemfeed/#g;
+             s#(<a [^>]*href='|<img [^>]*src=')\.\./#\1https://$DOMAIN/#g;"
+}
+
+# Extract the publishing date, without any 'last updated' information following
+# it, as it must be a valid timestamp.
+atomfeed::_publishing_date () {
+    local -r gmi_file_path="$1"; shift
+    head "$gmi_file_path" |
+        $SED -n '/^> Published at / { s/.*Published at //; s/[;,].*//; p; }'
 }
 
 # Retrieve the core content as XHTML of the blog post.
@@ -61,6 +93,7 @@ atomfeed::generate () {
     local -r atom_file="$gemfeed_dir/atom.xml"
 
     log INFO "Generating Atom feed to $atom_file"
+    local -r atom_cache_version="$(atomfeed::_cache_version)"
 
     # Only warn about slow generation when the cache is actually empty
     if [ ! -d "$CONTENT_BASE_DIR/cache" ] || [ -z "$(ls "$CONTENT_BASE_DIR/cache/gemfeed/" 2>/dev/null)" ]; then
@@ -134,7 +167,7 @@ atomfeed::_entry () {
     assert::not_empty summary "$summary"
 
     # Extract the date from the file name.
-    local date=$(head "$gemfeed_dir/$gmi_file" | $SED -n '/^> Published at / { s/.*Published at //; s/;.*//; p; }')
+    local date=$(atomfeed::_publishing_date "$gemfeed_dir/$gmi_file")
     if [ -z "$date" ]; then
         # Extract the date from the file.
         date=$($DATE $DATE_FORMAT --reference "$gemfeed_dir/$gmi_file")
@@ -148,7 +181,7 @@ atomfeed::_entry () {
 
     cat <<ATOMENTRY >> "$tmp_atom_file"
     <entry>
-        <title>$title</title>
+        <title>$(html::encode_text "$title")</title>
         <link href="gemini://$DOMAIN/gemfeed/$gmi_file" />
         <id>gemini://$DOMAIN/gemfeed/$gmi_file</id>
         <updated>$date</updated>
@@ -156,7 +189,7 @@ atomfeed::_entry () {
             <name>$AUTHOR</name>
             <email>$EMAIL</email>
         </author>
-        <summary>$summary</summary>
+        <summary>$(html::encode_text "$summary")</summary>
         <content type="xhtml">
             <div xmlns="http://www.w3.org/1999/xhtml">
                 $content
@@ -194,12 +227,17 @@ atomfeed::convert_to_html () {
         mkdir -p "$CONTENT_BASE_DIR/html/gemfeed"
     fi
 
-    $SED 's|.gmi |.html |g; s|.gmi"|.html"|g; s|.gmi</id>|.html</id>|g; s|gemini://|https://|g' \
+    atomfeed::_to_html_links \
         < "$CONTENT_BASE_DIR/gemtext/gemfeed/atom.xml" \
         > "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp"
 
     atomfeed::xmllint "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp" &&
     mv "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp" "$CONTENT_BASE_DIR/html/gemfeed/atom.xml"
+}
+
+# Mind the backslashes, otherwise ' gmi ' would become '.html '.
+atomfeed::_to_html_links () {
+    $SED 's|\.gmi |.html |g; s|\.gmi"|.html"|g; s|\.gmi</id>|.html</id>|g; s|gemini://|https://|g'
 }
 
 atomfeed::_insert_date () {
@@ -219,4 +257,36 @@ atomfeed::_insert_date () {
     if [ -f "$gmi_file_path.tpl" ]; then
         atomfeed::_insert_date "$date" "$gmi_file_path.tpl"
     fi
+}
+
+atomfeed::test () {
+    assert::equals "$(atomfeed::_absolute_links <<< "<a class='textlink' href='./foo.html'>./foo</a><br />")" \
+        "<a class='textlink' href='https://$DOMAIN/gemfeed/foo.html'>./foo</a><br />"
+    assert::equals "$(atomfeed::_absolute_links <<< "<a href='./a.png'><img alt='' src='./a.png' /></a><br />")" \
+        "<a href='https://$DOMAIN/gemfeed/a.png'><img alt='' src='https://$DOMAIN/gemfeed/a.png' /></a><br />"
+    assert::equals "$(atomfeed::_absolute_links <<< "<a class='textlink' href='../'>home</a><br />")" \
+        "<a class='textlink' href='https://$DOMAIN/'>home</a><br />"
+    # Code samples are no links
+    assert::equals "$(atomfeed::_absolute_links <<< "&lt;a href='./foo'&gt;")" "&lt;a href='./foo'&gt;"
+
+    assert::equals "$(atomfeed::_to_html_links <<< 'the gmi format of foo.gmi at gemini://foo')" \
+        'the gmi format of foo.html at https://foo'
+
+    local -r tmp_file="$(mktemp)"
+    local date=2025-07-13T16:44:29+03:00
+    local suffix
+    for suffix in '' ', last updated Sun 10 May 2026' '; Updated 2026-01-01'; do
+        printf '# Foo\n\n> Published at %s%s\n' "$date" "$suffix" > "$tmp_file"
+        assert::equals "$(atomfeed::_publishing_date "$tmp_file")" "$date"
+    done
+
+    # The cached content depends on both, the Gemtext file and the version
+    local atom_cache_version=1
+    echo cached > "$tmp_file.atomcache"
+    atomfeed::_cache_info "$tmp_file" > "$tmp_file.atomcache.info"
+    assert::equals "$(atomfeed::_from_cache "$tmp_file" "$tmp_file.atomcache")" cached
+    atom_cache_version=2
+    assert::equals "$(atomfeed::_from_cache "$tmp_file" "$tmp_file.atomcache" || echo stale)" stale
+
+    rm "$tmp_file" "$tmp_file.atomcache" "$tmp_file.atomcache.info"
 }

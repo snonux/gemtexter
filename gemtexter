@@ -152,6 +152,7 @@ main () {
             template::test
             html::test
             md::test
+            atomfeed::test
             ;;
         --feed)
             gemfeed::generate
