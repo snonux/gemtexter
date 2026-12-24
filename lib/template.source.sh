@@ -81,11 +81,13 @@ template::_generate_file () {
     cd - >/dev/null
 }
 
+# The last line may miss its newline, and lines are printed with printf, as echo
+# would swallow lines such as '-n'.
 template::_generate () {
     local is_block=no
     local block=''
 
-    while IFS='' read -r line; do
+    while IFS='' read -r line || [[ -n "$line" ]]; do
         if [ "$is_block" = yes ]; then
             if [ "$line" = '>>>' ]; then
                 # Eval template block with error context for debuggability
@@ -109,7 +111,7 @@ $line"
                 is_block=yes
                 ;;
             *)
-                echo "$line"
+                printf '%s\n' "$line"
                 ;;
         esac
     done | $SED -E '
@@ -253,6 +255,8 @@ Just so that you know'
     assert::equals "$(template::_generate <<< "$template5")" "$expect5"
 
     assert::equals "$(template::_generate <<< ']')" '>'
+
+    assert::equals "$(printf -- '-n\nfoo' | template::_generate)" $'-n\nfoo'
 
 #     local -r template6='# Hello world
 
