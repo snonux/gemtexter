@@ -42,17 +42,22 @@ test -z "$FORCE_REBUILD" && FORCE_REBUILD=''
 
 set -euf -o pipefail
 
+# Remember the config file in use, as its changes require a rebuild of all pages.
 if [[ -n "$CONFIG_FILE_PATH" ]]; then
-    source "$CONFIG_FILE_PATH"
+    declare -r CONFIG_FILE="$CONFIG_FILE_PATH"
 elif [[ -f ~/.config/gemtexter.conf ]]; then
-    source ~/.config/gemtexter.conf
+    declare -r CONFIG_FILE=~/.config/gemtexter.conf
 else
-    source ./gemtexter.conf
+    declare -r CONFIG_FILE=./gemtexter.conf
 fi
+source "$CONFIG_FILE"
 
 if [ -f "$HTML_THEME_DIR/theme.conf" ]; then
     source "$HTML_THEME_DIR/theme.conf"
 fi
+
+# Its modification time tells when the last run which generated all files started.
+declare -r LAST_GENERATION="$CONTENT_BASE_DIR/.gemtexter.lastgen"
 
 source ./lib/assert.source.sh
 source ./lib/atomfeed.source.sh
@@ -140,6 +145,26 @@ END
     fi
 }
 
+# Generate everything: templates, feeds and all output formats.
+generate_all () {
+    # What changes from now on may be too late for this run. So the next one has to compare
+    # with the time when this one started, and not with the time when it was done.
+    touch "$LAST_GENERATION.tmp"
+
+    if [ -x "$PRE_GENERATE_HOOK" ]; then
+        $PRE_GENERATE_HOOK
+    fi
+    atomfeed::verify
+    template::generate
+    log INFO 'Generating feeds - this may will take a while'
+    gemfeed::generate &
+    atomfeed::generate &
+    notes::generate &
+    wait
+    generate::fromgmi html md
+    template::suggester::toc
+}
+
 main () {
     check_dependencies
     setup
@@ -162,18 +187,7 @@ main () {
             atomfeed::verify
             ;;
         --generate)
-            if [ -x "$PRE_GENERATE_HOOK" ]; then
-                $PRE_GENERATE_HOOK
-            fi
-            atomfeed::verify
-            template::generate
-            log INFO 'Generating feeds - this may will take a while'
-            gemfeed::generate &
-            atomfeed::generate &
-            notes::generate &
-            wait
-            generate::fromgmi html md
-            template::suggester::toc
+            generate_all
             ;;
         --template)
             template::generate
