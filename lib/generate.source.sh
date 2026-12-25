@@ -241,9 +241,9 @@ generate::list_sources () {
         $GREP -- "$CONTENT_FILTER"
 }
 
-# Check whether all pages of the given output format need a rebuild, as something which
-# ends up in each of them has changed since the last generation.
-generate::_needs_rebuild () {
+# Check whether all files of the given format (html, md or template) need a rebuild, as
+# something which ends up in each of them has changed since the last generation.
+generate::needs_rebuild () {
     local -r format="$1"; shift
 
     if [[ "$FORCE_REBUILD" == yes || ! -f "$LAST_GENERATION" ]]; then
@@ -304,7 +304,7 @@ generate::_pages () {
     local -i num_skipped=0
 
     for format in "$@"; do
-        if generate::_needs_rebuild "$format"; then
+        if generate::needs_rebuild "$format"; then
             rebuild[$format]=yes
         fi
     done

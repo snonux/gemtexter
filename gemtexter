@@ -58,6 +58,8 @@ fi
 
 # Its modification time tells when the last run which generated all files started.
 declare -r LAST_GENERATION="$CONTENT_BASE_DIR/.gemtexter.lastgen"
+# All files a template may depend on, as they were when the last run started.
+declare -r TEMPLATE_STATE="$CONTENT_BASE_DIR/cache/templates.state"
 
 source ./lib/assert.source.sh
 source ./lib/atomfeed.source.sh
@@ -161,6 +163,7 @@ generate_all () {
     atomfeed::generate &
     notes::generate &
     wait
+    template::save_state
     generate::fromgmi html md
     template::suggester::toc
 }
@@ -192,6 +195,7 @@ main () {
             ;;
         --template)
             template::generate
+            template::save_state
             template::suggester::toc
             ;;
         --git)

@@ -27,6 +27,7 @@ These are the requirements for running the `gemtexter` static site generator scr
 * GNU Sed
 * GNU Date
 * GNU Grep
+* GNU Findutils and GNU Coreutils
 * GNU Source Highlight (optional for source code highlighting of bare text blocks)
 * Git (optional for version control)
 * ShellCheck installed (optional for testing)
@@ -59,7 +60,7 @@ Whereas you only want to edit the content in the `gemtext` folder directly. The 
 * `gemtext`: The Gemini Gemtext markup files of the internet site. This can also contain Gemtext template files.
 * `html`: The XHTML version of it.
 * `md`: The Markdown version of it. 
-* `cache`: Some volatile cache data for speeding up Atom feed generation.
+* `cache`: Some volatile cache data for speeding up the generation of the Atom feed and of the templates.
 
 ## Store all formats in Git
 
@@ -233,9 +234,19 @@ Table of contents generation can be done in any template file. Just add:
 << template::inline::toc
 ```
 
+### When templates are evaluated
+
+Gemtexter evaluates a template only if its result may be a different one than the last time:
+
+* Any file in the directory of the template or in one of its sub-directories is new, changed or deleted. For example, an index contains the titles of the other files.
+* The template has a multiline block (`<<<`) or a `<< ` line with a path (e.g. `<< cat ../foo/bar.gmi`). Such a template may read any file of your site, so it is evaluated after any change in the `gemtext` folder. This happens after all the other templates, so it can also read their results.
+* The result is missing, or something other than Gemtexter has modified it (e.g. `git checkout`).
+* A part of the template has failed the last time.
+* The configuration or Gemtexter itself has changed, or there is the `--force` option.
+
 ### Dynamic templates
 
-By default, Gemtexter skips template regeneration when the output `.gmi` file is newer than all `.gmi.tpl` files in the same directory. Templates that fetch data from external sources (e.g. via `curl`) need to be regenerated on every run regardless of file timestamps. Add `<< template::dynamic` to such a template (typically as the first line) to mark it as always-regenerate:
+Templates that fetch data from external sources (e.g. via `curl`) need to be regenerated on every run, as Gemtexter can't know whether anything has changed there. Add `<< template::dynamic` to such a template (typically as the first line) to mark it as always-regenerate:
 
 ```
 << template::dynamic
