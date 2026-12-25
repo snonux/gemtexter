@@ -168,22 +168,37 @@ generate_all () {
     template::suggester::toc
 }
 
+# Generate everything and send it to the remotes. Each step runs in a process of its own,
+# and nothing gets published once one of them has failed.
+publish () {
+    $0 --generate
+    $0 --verify
+    $0 --git
+    if [ -x "$POST_PUBLISH_HOOK" ]; then
+        $POST_PUBLISH_HOOK
+    fi
+}
+
+run_tests () {
+    LOG_VERBOSE=yes
+    assert::shellcheck
+    log::test
+    atomfeed::test
+    gemfeed::test
+    generate::test
+    git::test
+    template::test
+    html::test
+    md::test
+}
+
 main () {
     check_dependencies
     setup
 
     case $ARG in
         --test)
-            LOG_VERBOSE=yes
-            assert::shellcheck
-            log::test
-            atomfeed::test
-            gemfeed::test
-            generate::test
-            git::test
-            template::test
-            html::test
-            md::test
+            run_tests
             ;;
         --feed)
             gemfeed::generate
@@ -221,12 +236,7 @@ main () {
             generate::draft html md
             ;;
         --publish)
-            $0 --generate
-            $0 --verify
-            $0 --git
-            if [ -x "$POST_PUBLISH_HOOK" ]; then
-                $POST_PUBLISH_HOOK
-            fi
+            publish
             ;;
         --help|*)
             help

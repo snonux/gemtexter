@@ -67,13 +67,7 @@ git::test () {
     local file
 
     generate::test::_make_site "$tmp_dir"
-    git -C "$repo" init --quiet
-    git -C "$repo" config user.name Test
-    git -C "$repo" config user.email test@example.org
-    # Don't let the test ask for a passphrase
-    git -C "$repo" config commit.gpgsign false
-    echo '*.ignored' > "$repo/.gitignore"
-    touch "$repo/foo.ignored"
+    git::test::_make_repo "$repo"
 
     git::test::_add "$tmp_dir" 'New post'
     assert::equals "$(git -C "$repo" ls-files)" '.gitignore
@@ -105,6 +99,19 @@ M	foo.gmi'
     assert::equals "$(git::test::_add "$tmp_dir" '' || echo failed)" failed
 
     rm -rf "$tmp_dir"
+}
+
+# Make a repository of the given directory, with a file which Git has to ignore.
+git::test::_make_repo () {
+    local -r repo="$1"; shift
+
+    git -C "$repo" init --quiet
+    git -C "$repo" config user.name Test
+    git -C "$repo" config user.email test@example.org
+    # Don't let the test ask for a passphrase
+    git -C "$repo" config commit.gpgsign false
+    echo '*.ignored' > "$repo/.gitignore"
+    touch "$repo/foo.ignored"
 }
 
 git::test::_add () {
