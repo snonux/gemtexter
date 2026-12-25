@@ -19,14 +19,17 @@ declare -r DATE_FORMAT='--iso-8601=seconds'
 declare DATE=date
 declare SED=sed
 declare GREP=grep
+declare FIND=find
 declare XMLLINT=''
 declare SOURCE_HIGHLIGHT=''
 which gdate &>/dev/null && DATE=gdate
 which gsed &>/dev/null && SED=gsed
 which ggrep &>/dev/null && GREP=ggrep
+which gfind &>/dev/null && FIND=gfind
 readonly DATE
 readonly SED
 readonly GREP
+readonly FIND
 
 # Set unset variables to make 'set -u' work, they can optionally be passed as
 # enviroments to Gemtexter
@@ -105,7 +108,7 @@ check_dependencies () {
     fi
 
     # These must be the GNU versions of the commands
-    for tool in $DATE $SED $GREP; do
+    for tool in $DATE $SED $GREP $FIND; do
         if ! $tool --version | grep -q GNU; then
             log ERROR "ERROR, \"$tool\" command is not the GNU version, please install!"
             exit 2

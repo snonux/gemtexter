@@ -90,7 +90,8 @@ template::_list_inputs () {
             echo "$mtime $size $path"
         fi
     done < <(
-        find "$CONTENT_BASE_DIR/gemtext" -name .git -prune -o -type f \
+        # Only GNU find has -printf
+        $FIND "$CONTENT_BASE_DIR/gemtext" -name .git -prune -o -type f \
             ! -name '*.tmp' ! -name atom.xml -printf '%T@ %s %p\n'
     )
 }

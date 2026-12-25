@@ -34,7 +34,7 @@ These are the requirements for running the `gemtexter` static site generator scr
 * ShellCheck installed (optional for testing)
 * XMLLint (optional for validating the atom feed syntax)
 
-The script is tested on a recent Fedora Linux. For *BSD or macOS, you would need to install GNU Sed, GNU Date, GNU Grep and a newer version of Bash.
+The script is tested on a recent Fedora Linux. For *BSD or macOS, you would need to install GNU Sed, GNU Date, GNU Grep, GNU Find and a newer version of Bash.
 
 ## Why Bash?
 
