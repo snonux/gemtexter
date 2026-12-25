@@ -180,6 +180,7 @@ main () {
             atomfeed::test
             gemfeed::test
             generate::test
+            git::test
             template::test
             html::test
             md::test
