@@ -1,0 +1,140 @@
+/* Fish Completions: A light fish prompt: the navigation is the completion pager under it, with a description per entry. */
+/* JetBrains Mono:400 */
+@font-face { font-family: "zone-text"; src: url("./text.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+/* JetBrains Mono:700 */
+@font-face { font-family: "zone-heading"; src: url("./heading.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+/* JetBrains Mono:400 */
+@font-face { font-family: "zone-code"; src: url("./code.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+:root {
+    color-scheme: light;
+    --bg: #fbfaf5;
+    --ink: #1d1f21;
+    --muted: #666a6d;
+    --accent: #005fd7;
+    --rule: #d8d5cc;
+    --code: #f0eee6;
+    --codeink: #1d1f21;
+    --head: #1d1f21;
+    --text: "zone-text", ui-monospace, "DejaVu Sans Mono", monospace;
+    --heading: "zone-heading", ui-monospace, "DejaVu Sans Mono", monospace;
+    --mono: "zone-code", ui-monospace, "DejaVu Sans Mono", monospace;
+}
+
+/* --- Shared base: turns gemtexter's flat span/br output into readable blocks.
+   The theme's own rules follow further below and win by order. --- */
+*, *::before, *::after { box-sizing: border-box; }
+html {
+    background: var(--bg);
+    font-size: 106.25%;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* --strip is only set by the local showcase; it is 0 on the real site. */
+    scroll-padding-top: calc(var(--strip, 0px) + 1.5rem);
+}
+body {
+    margin: 0 auto;
+    max-width: 62rem;
+    padding: 2rem 1.5rem;
+    color: var(--ink);
+    font-family: var(--text);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+}
+.content { min-width: 0; }
+/* Gemtexter separates everything with explicit breaks; margins do that job here. */
+.content > br { display: none; }
+.content > span { display: block; max-width: var(--measure, 42rem); margin: 0 0 1.1rem; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+h1, h2, h3 {
+    display: block !important;
+    margin: 0;
+    color: var(--head);
+    font-family: var(--heading);
+    font-weight: 400;
+    line-height: 1.2;
+    text-wrap: balance;
+    break-after: avoid;
+}
+h1 { font-size: clamp(1.9rem, 1.2rem + 2.6vw, 3rem); margin: 0 0 1rem; }
+h2 { font-size: 1.6rem; margin: 2.8rem 0 1rem; }
+h3 { font-size: 1.2rem; margin: 2rem 0 0.7rem; }
+a.textlink { display: block; max-width: var(--measure, 42rem); margin: 0 0 0.5rem; }
+.content > ul + br + a.textlink, .content > span + br + br + a.textlink { margin-top: 0.2rem; }
+a.textlink + br + br + span { margin-top: 1.1rem; }
+/* Pictures share the text column: large ones shrink to its width, small ones keep their own size. */
+.content > a:not(.textlink) { display: block; margin: 1.6rem 0; max-width: var(--measure, 42rem); }
+.quote { color: var(--muted); }
+ul { max-width: var(--measure, 42rem); margin: 0.6rem 0 1.4rem; padding-left: 1.3rem; }
+li { margin-bottom: 0.35rem; }
+li::marker { color: var(--accent); }
+pre, .inlinecode { font-family: var(--mono); font-size: 0.84em; }
+pre {
+    margin: 1.4rem 0;
+    padding: 1rem 1.1rem;
+    background: var(--code);
+    color: var(--codeink);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-x: auto;
+    tab-size: 4;
+}
+/* Column-aligned tables scroll instead of wrapping. */
+pre.ascii-table { white-space: pre; overflow-wrap: normal; font-size: 0.74em; }
+.inlinecode { padding: 0.08em 0.3em; background: var(--code); color: var(--codeink); }
+h1 .inlinecode, h2 .inlinecode, h3 .inlinecode, a .inlinecode { padding: 0; background: none; color: inherit; font: inherit; }
+img { display: block; max-width: 100%; height: auto; }
+.header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.4rem 2rem; margin-bottom: 2.5rem; }
+.navigation { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; }
+.site-name { font-family: var(--heading); font-size: 1.3rem; }
+.footer { margin-top: 4rem; color: var(--muted); font-size: 0.82rem; }
+.footer p { margin: 0.4rem 0; }
+.footer a { color: inherit; }
+.webring a { margin-right: 0.8rem; }
+@media (max-width: 640px) {
+    html { font-size: 100%; }
+    body { padding: 1.2rem 1rem; }
+}
+@media print {
+    .header, .footer { display: none; }
+}
+
+/* --- Fish Completions --- */
+html { font-size: 100%; }
+/* The face would otherwise fuse ~> into an arrow. */
+body { max-width: 104ch; margin: 0; padding: 1.2rem 2ch 3rem; line-height: 1.55; font-variant-ligatures: none; }
+/* One prompt line; what follows is what fish shows after pressing tab. */
+.header { display: block; margin-bottom: 2.2rem; }
+.prompt { color: var(--muted); }
+.prompt b { color: #007a7a; font-weight: 400; }
+.site-name { font: inherit; color: inherit; text-decoration: none; }
+.cmd { color: var(--accent); }
+.navigation { display: grid; grid-template-columns: repeat(auto-fill, minmax(31ch, 1fr)); gap: 0 2ch; margin-top: 0.15rem; }
+.navigation a { display: flex; justify-content: space-between; gap: 1ch; padding: 0 1ch; color: var(--ink); text-decoration: none; text-transform: lowercase; }
+.navigation a::after { color: var(--muted); }
+.navigation a:nth-child(1)::after { content: "(front page)"; }
+.navigation a:nth-child(2)::after { content: "(the author)"; }
+.navigation a:nth-child(3)::after { content: "(this page as .md)"; }
+.navigation a:nth-child(4)::after { content: "(this page as .gmi)"; }
+.navigation a:nth-child(5)::after { content: "(other site)"; }
+/* The pager inverts the selected entry. */
+.navigation a:hover, .navigation a:focus-visible { background: var(--ink); color: var(--bg); }
+.navigation a:hover::after, .navigation a:focus-visible::after { color: inherit; }
+h1, h2, h3 { font-weight: 700; }
+h1 { font-size: 1.5rem; }
+/* Sections read as typed commands: muted prompt, then the command in fish's blue. */
+h2 { font-size: 1.1rem; color: var(--accent); margin: 2.4rem 0 0.8rem; }
+h2::before { content: "~> "; color: var(--muted); font-family: var(--text); }
+/* fish colours comments red. */
+h3 { font-size: 1rem; color: #8a1f1f; }
+h3::before { content: "# "; }
+a.textlink { margin: 0; }
+/* Post links start with an ISO date, exactly 10ch in a monospaced face: the title hangs behind it
+   as a column and the " - " between them is painted over. */
+a.textlink[href^="./20"], a.textlink[href*="gemfeed/20"] { padding-left: calc(0ch + 11ch); text-indent: -11ch; }
+a.textlink[href*="gemfeed/20"], #gemfeed-of-foozone ~ a.textlink[href^="./20"] { position: relative; padding-left: calc(0ch + 13ch); text-indent: -13ch; }
+a.textlink[href*="gemfeed/20"]::after, #gemfeed-of-foozone ~ a.textlink[href^="./20"]::after { content: "  "; position: absolute; left: calc(0ch + 10ch); top: 0; width: 3ch; text-indent: 0; white-space: pre; background: var(--row, var(--bg)); color: var(--muted); }
+a.textlink:hover { background: var(--code); }
+pre { border: 1px solid var(--rule); }
+@media (max-width: 640px) { .navigation { grid-template-columns: 1fr 1fr; } .navigation a::after { display: none; } }

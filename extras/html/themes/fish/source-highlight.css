@@ -1,0 +1,39 @@
+BODY {
+    background-color: #f0eee6;
+    color: #1d1f21;
+    font-weight: normal;
+}
+
+.keyword {
+    color: #005fd7;
+    font-weight: bold;
+}
+
+.type {
+    color: #005fd7;
+}
+
+.preproc {
+    color: #005fd7;
+}
+
+.function {
+    color: #005fd7;
+}
+
+.string {
+    color: #8a1f1f;
+}
+
+.number {
+    color: #8a1f1f;
+}
+
+.comment {
+    color: #666a6d;
+    font-style: italic;
+}
+
+.variable {
+    color: #1d1f21;
+}
