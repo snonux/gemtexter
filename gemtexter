@@ -158,7 +158,7 @@ generate_all () {
     fi
     atomfeed::verify
     template::generate
-    log INFO 'Generating feeds - this may will take a while'
+    log INFO 'Generating feeds'
     gemfeed::generate &
     atomfeed::generate &
     notes::generate &
@@ -178,6 +178,7 @@ main () {
             assert::shellcheck
             log::test
             atomfeed::test
+            gemfeed::test
             generate::test
             template::test
             html::test

@@ -28,6 +28,7 @@ These are the requirements for running the `gemtexter` static site generator scr
 * GNU Date
 * GNU Grep
 * GNU Findutils and GNU Coreutils
+* AWK
 * GNU Source Highlight (optional for source code highlighting of bare text blocks)
 * Git (optional for version control)
 * ShellCheck installed (optional for testing)

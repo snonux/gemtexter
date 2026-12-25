@@ -1,49 +1,138 @@
-# TODO: Idea, could also cache .html and .md files, so they don't need to be re-generated
-# every time! So the caching can be more generic.
-atomfeed::_from_cache () {
-    local -r gmi_file_path="$1"; shift
-    local -r cache_file_path="$1"; shift
+# Generate an atom.xml feed file.
+atomfeed::generate () {
+    local -r gemfeed_dir="$CONTENT_BASE_DIR/gemtext/gemfeed"
 
-    if [ ! -f "${cache_file_path}.info" ]; then
-        # No cache there.
-        return 1
-    elif ! diff "${cache_file_path}.info" <(cksum "$gmi_file_path") >/dev/null; then
-        # Need to refresh the cache. The checksum also notices an edit of the same
-        # size within one minute, for which e.g. the output of ls -l stays the same.
-        return 1
-    elif generate::is_any_newer "${cache_file_path}.info" "$SOURCE_HIGHLIGHT_CSS" \
-        ./lib/{atomfeed,generate,html}.source.sh; then
-        # The post is the same, but not what is made from it
-        return 1
+    if [ ! -d "$gemfeed_dir" ]; then
+        return
+    elif [ -n "$CONTENT_FILTER" ]; then
+        log WARN "Not generating Atom feed in filter mode"
+        return
     fi
 
-    log VERBOSE "Retrieving feed content for $gmi_file_path from $cache_file_path"
-    cat "$cache_file_path"
+    local -r atom_file="$gemfeed_dir/atom.xml"
+    local -a posts
+
+    log INFO "Generating Atom feed to $atom_file"
+
+    mapfile -t posts < <(gemfeed::get_posts | head -n "$ATOM_MAX_ENTRIES")
+    # Make paths from the file names
+    posts=("${posts[@]/#/"$gemfeed_dir/"}")
+    atomfeed::_update_cache "${posts[@]}"
+    atomfeed::_feed "${posts[@]}" > "$atom_file.tmp"
+
+    # Delete the 3rd line of the atom feeds (global feed update timestamp)
+    if ! diff -u <($SED 3d "$atom_file") <($SED 3d "$atom_file.tmp"); then
+        atomfeed::xmllint "$atom_file.tmp"
+        log INFO 'Feed got something new!'
+        mv "$atom_file.tmp" "$atom_file"
+    else
+        log INFO 'Nothing really new in the feed'
+        rm "$atom_file.tmp"
+    fi
 }
 
-atomfeed::_make_cache () {
-    local -r gmi_file_path="$1"; shift
-    local -r cache_file_path="$1"; shift
+# Print the feed with the entries of the given posts, which have to be in the cache.
+atomfeed::_feed () {
+    local -a entries=("${@/"/gemtext/"/"/cache/"}")
+    entries=("${entries[@]/%/.atomcache}")
 
-    log VERBOSE "Making feed content cache from $gmi_file_path"
+    # The subtitle is free text, encode it as e.g. a bare & is invalid XML.
+    html::encode "$SUBTITLE"
+    cat <<ATOMHEADER
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+    <updated>$($DATE $DATE_FORMAT)</updated>
+    <title>$DOMAIN feed</title>
+    <subtitle>$REPLY</subtitle>
+    <link href="gemini://$DOMAIN/gemfeed/atom.xml" rel="self" />
+    <link href="gemini://$DOMAIN/" />
+    <id>gemini://$DOMAIN/</id>
+ATOMHEADER
 
-    local -r cache_file_dir="$(dirname "$cache_file_path")"
-    if [ ! -d "$cache_file_dir" ]; then
-        mkdir -p "$cache_file_dir"
+    # Without any files, cat reads from stdin
+    cat "${entries[@]}" </dev/null
+    echo '</feed>'
+}
+
+# Bring the entries of the given posts in the cache up to date.
+atomfeed::_update_cache () {
+    # All settings which end up in an entry
+    local -r settings="$DOMAIN $AUTHOR $EMAIL $IMAGE_PATTERN $MASTODON_URI $SOURCE_HIGHLIGHT $SOURCE_HIGHLIGHT_CSS"
+    local -A infos=()
+    local -a outdated=()
+    local checksum gmi_file_path
+
+    if (( $# == 0 )); then
+        # Without any files, cksum reads from stdin
+        return
     fi
 
-    # Take the checksum before reading the post, so that an edit while generating
-    # the content is noticed the next time. Forget the old one, as it would match
-    # the incomplete content of an aborted run once the edit gets reverted.
-    local -r checksum="$(cksum "$gmi_file_path")"
-    rm -f "${cache_file_path}.info"
+    # This modifies the post, so do it first
+    for gmi_file_path in "$@"; do
+        atomfeed::_ensure_date "$gmi_file_path"
+    done
 
+    # A checksum also notices an edit of the same size within one minute, for which e.g.
+    # the output of ls -l stays the same. The path is behind the checksum and the size.
+    while IFS='' read -r checksum; do
+        gmi_file_path="${checksum#* * }"
+        infos[$gmi_file_path]="$checksum $settings"
+
+        if atomfeed::_is_cached "$gmi_file_path" "${infos[$gmi_file_path]}"; then
+            log VERBOSE "Using the cached Atom feed entry of $gmi_file_path"
+        else
+            outdated+=("$gmi_file_path")
+        fi
+    done < <(cksum "$@")
+
+    generate::in_parallel atomfeed::_make_cache "${outdated[@]}"
+}
+
+# Check whether the entry of a post in the cache is up to date.
+atomfeed::_is_cached () {
+    local -r gmi_file_path="$1"; shift
+    local -r info="$1"; shift
+    local -r info_file="${gmi_file_path/"/gemtext/"/"/cache/"}.atomcache.info"
+    local cached_info
+
+    if [[ "$FORCE_REBUILD" == yes || ! -f "$info_file" ]]; then
+        return 1
+    fi
+
+    IFS='' read -r cached_info < "$info_file"
+    if [[ "$cached_info" != "$info" ]]; then
+        # The post or the settings have changed
+        return 1
+    fi
+
+    # The post is the same, but maybe not what is made from it
+    ! generate::is_any_newer "$info_file" "$SOURCE_HIGHLIGHT_CSS" \
+        ./lib/{atomfeed,generate,html}.source.sh
+}
+
+# Put the entry of a post into the cache. The caller has to provide the associative array
+# infos, with what the entry is made from.
+atomfeed::_make_cache () {
+    local -r gmi_file_path="$1"; shift
+    local -r cache_file_path="${gmi_file_path/"/gemtext/"/"/cache/"}.atomcache"
+
+    log INFO "Generating Atom feed entry for ${gmi_file_path##*/}"
+
+    # Forget the old info, as it would match the incomplete entry of an aborted run once
+    # an edit of the post gets reverted. The new one is from before reading the post, so
+    # an edit in the meantime is noticed the next time.
+    mkdir -p "${cache_file_path%/*}"
+    rm -f "$cache_file_path.info"
+    atomfeed::_entry "$gmi_file_path" > "$cache_file_path"
+    echo "${infos[$gmi_file_path]}" > "$cache_file_path.info"
+}
+
+# Print the core content as XHTML of the blog post.
+atomfeed::_content () {
     # sed: Remove the link back to the main site, a feed has no such site around it
-    html::fromgmi < <($SED -E '/^=> \.\.\/? .*[Bb]ack to (the )?main site/d' "$gmi_file_path") |
-    atomfeed::_absolute_links |
-    tee "$cache_file_path"
-
-    echo "$checksum" > "${cache_file_path}.info"
+    html::fromgmi < "$1" |
+    $SED -E "/^<a class='textlink' href='\.\.\/?'>.*[Bb]ack to (the )?main site/d" |
+    atomfeed::_absolute_links
 }
 
 # Make HTML links absolute, Atom relative URLs feature seems a mess across different
@@ -59,131 +148,38 @@ atomfeed::_absolute_links () {
              s,$attribute([^':/#][^':]*'),$result/gemfeed/\4,g"
 }
 
-# Retrieve the core content as XHTML of the blog post.
-atomfeed::content () {
-    local -r gmi_file_path="$1"; shift
-    local -r cache_file_path="${gmi_file_path/gemtext/cache}.atomcache"
-
-    atomfeed::_from_cache "$gmi_file_path" "$cache_file_path" ||
-        atomfeed::_make_cache "$gmi_file_path" "$cache_file_path"
-}
-
-# Generate an atom.xml feed file.
-atomfeed::generate () {
-    local -r gemfeed_dir="$CONTENT_BASE_DIR/gemtext/gemfeed"
-
-    if [ ! -d "$gemfeed_dir" ]; then
-        return
-    elif [ -n "$CONTENT_FILTER" ]; then
-        log WARN "Not generating Atom feed in filter mode"
-        return
-    fi
-
-    local -r atom_file="$gemfeed_dir/atom.xml"
-
-    log INFO "Generating Atom feed to $atom_file"
-
-    # Only warn about slow generation when the cache is actually empty
-    if [ ! -d "$CONTENT_BASE_DIR/cache" ] || [ -z "$(ls "$CONTENT_BASE_DIR/cache/gemfeed/" 2>/dev/null)" ]; then
-        log INFO 'This may take a while with an empty cache....'
-    fi
-
-    # The subtitle is free text, encode it as e.g. a bare & is invalid XML.
-    html::encode "$SUBTITLE"
-    cat <<ATOMHEADER > "$atom_file.tmp"
-<?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-    <updated>$($DATE $DATE_FORMAT)</updated>
-    <title>$DOMAIN feed</title>
-    <subtitle>$REPLY</subtitle>
-    <link href="gemini://$DOMAIN/gemfeed/atom.xml" rel="self" />
-    <link href="gemini://$DOMAIN/" />
-    <id>gemini://$DOMAIN/</id>
-ATOMHEADER
-
-    while read -r gmi_file; do
-        atomfeed::_entry "$gemfeed_dir" "$gmi_file" "$atom_file.tmp"
-    done < <(gemfeed::get_posts | head -n "$ATOM_MAX_ENTRIES")
-
-    cat <<ATOMFOOTER >> "$atom_file.tmp"
-</feed>
-ATOMFOOTER
-    atomfeed::xmllint "$atom_file.tmp"
-
-    # Delete the 3rd line of the atom feeds (global feed update timestamp)
-    if ! diff -u <($SED 3d "$atom_file") <($SED 3d "$atom_file.tmp"); then
-        log INFO 'Feed got something new!'
-        mv "$atom_file.tmp" "$atom_file"
-    else
-        log INFO 'Nothing really new in the feed'
-        rm "$atom_file.tmp"
-    fi
-}
-
-atomfeed::verify () {
-    if [ "$(find "$CONTENT_BASE_DIR" -name \*.xml.tmp | wc -l)" -ge 1 ]; then
-        find "$CONTENT_BASE_DIR" -name \*.xml.tmp
-        log WARN "Found incomplete Atom feed files with the suffix .xml.tmp from a previous run, removing them"
-        find "$CONTENT_BASE_DIR" -name \*.xml.tmp -delete
-    fi
-    find "$CONTENT_BASE_DIR" -name atom.xml | while read -r atom_xml; do 
-        atomfeed::xmllint "$atom_xml"
-    done
-
-    log INFO "Atom feed/s seem fine"
-}
-
+# Print the feed entry of a post.
 atomfeed::_entry () {
-    local -r gemfeed_dir="$1"; shift
-    local -r gmi_file="$1"; shift
-    local -r tmp_atom_file="$1"; shift
+    local -r gmi_file_path="$1"; shift
 
-    log INFO "Generating Atom feed entry for $gmi_file"
-
-    # Get HTML content for the feed
-    local content="$(atomfeed::content "$gemfeed_dir/$gmi_file")"
+    # Get HTML content for the feed. Not together with local, as this hides a failure.
+    local content
+    content="$(atomfeed::_content "$gmi_file_path")"
     assert::not_empty content "$content"
 
-    # Extract first heading as post title.
-    generate::extract_title "$gemfeed_dir/$gmi_file"
-    local title="$REPLY"
-    assert::not_empty title "$title"
-
-    # Extract first paragraph from Gemtext as the summary.
-    local summary=$($SED -n '/^[A-Z]/ { p; q; }' "$gemfeed_dir/$gmi_file" | tr '"' "'")
-    if [ -z "$summary" ]; then
-        # No summary found, maybe there is only a quote...
-        summary=$($SED -n '/^>/ { s/> *//; p; q; }' "$gemfeed_dir/$gmi_file" | tr '"' "'")
-    fi
-    assert::not_empty summary "$summary"
-
-    # Extract the date from the file name.
-    local date=$(head "$gemfeed_dir/$gmi_file" | $SED -n '/^> Published at / { s/.*Published at //; s/;.*//; p; }')
-    if [ -z "$date" ]; then
-        # Extract the date from the file.
-        date=$($DATE $DATE_FORMAT --reference "$gemfeed_dir/$gmi_file")
-        log WARN "No publishing date specified for $gmi_file, assuming $date"
-        atomfeed::_insert_date "$date" "$gemfeed_dir/$gmi_file"
-
-    else
-        log INFO "Publishing date is $date"
-    fi
-    assert::not_empty publishing_date "$date"
-
-    # Only the content is encoded already. Encode the other free text here, as e.g.
+    # Only the content is encoded already. Encode all the other free text here, as e.g.
     # a bare & is invalid XML. All that html::encode generates is valid XML, too.
-    html::encode "$gmi_file"
-    local -r post_uri="gemini://$DOMAIN/gemfeed/$REPLY"
-    html::encode "$title"
-    title="$REPLY"
-    html::encode "$summary"
-    summary="$REPLY"
+    generate::extract_title "$gmi_file_path"
+    assert::not_empty title "$REPLY"
+    html::encode "$REPLY"
+    local -r title="$REPLY"
+
+    atomfeed::_get_summary "$gmi_file_path"
+    assert::not_empty summary "$REPLY"
+    html::encode "$REPLY"
+    local -r summary="$REPLY"
+
+    atomfeed::_get_date "$gmi_file_path"
+    assert::not_empty publishing_date "$REPLY"
+    local -r date="$REPLY"
+    html::encode "gemini://$DOMAIN/gemfeed/${gmi_file_path##*/}"
+    local -r post_uri="$REPLY"
     html::encode "$AUTHOR"
     local -r author_name="$REPLY"
     html::encode "$EMAIL"
     local -r author_email="$REPLY"
 
-    cat <<ATOMENTRY >> "$tmp_atom_file"
+    cat <<ATOMENTRY
     <entry>
         <title>$title</title>
         <link href="$post_uri" />
@@ -201,6 +197,65 @@ atomfeed::_entry () {
         </content>
     </entry>
 ATOMENTRY
+}
+
+# Extract the first paragraph of a post as its summary. The result is in REPLY.
+atomfeed::_get_summary () {
+    REPLY=$($SED -n '/^[A-Z]/ { p; q; }' "$1")
+    if [ -z "$REPLY" ]; then
+        # No summary found, maybe there is only a quote...
+        REPLY=$($SED -n '/^>/ { s/> *//; p; q; }' "$1")
+    fi
+    REPLY=${REPLY//\"/\'}
+}
+
+# Get the publishing date of a post. The result is in REPLY, and empty if there is none.
+atomfeed::_get_date () {
+    local -a lines
+    local line
+    REPLY=''
+
+    # It's always at the beginning, see atomfeed::_insert_date
+    mapfile -t -n 10 lines < "$1"
+    for line in "${lines[@]}"; do
+        if [[ "$line" == '> Published at '* ]]; then
+            REPLY="${line#'> Published at '}"
+            REPLY="${REPLY%%;*}"
+            return
+        fi
+    done
+}
+
+# Make sure that there is a publishing date in a post.
+atomfeed::_ensure_date () {
+    local -r gmi_file_path="$1"; shift
+
+    atomfeed::_get_date "$gmi_file_path"
+    if [ -z "$REPLY" ]; then
+        # Take the time when the file was modified the last time.
+        local -r date=$($DATE $DATE_FORMAT --reference "$gmi_file_path")
+        log WARN "No publishing date specified for ${gmi_file_path##*/}, assuming $date"
+        atomfeed::_insert_date "$date" "$gmi_file_path"
+    fi
+}
+
+atomfeed::_insert_date () {
+    local -r date="$1"; shift
+    local -r gmi_file_path="$1"; shift
+
+    # Insert below first header
+    {
+        $SED '/^#/q' "$gmi_file_path"
+        echo
+        echo "> Published at $date"
+        $SED -n '/^#/,$p' "$gmi_file_path" | $SED 1d
+    } > "$gmi_file_path.insert.tmp"
+
+    mv "$gmi_file_path.insert.tmp" "$gmi_file_path"
+
+    if [ -f "$gmi_file_path.tpl" ]; then
+        atomfeed::_insert_date "$date" "$gmi_file_path.tpl"
+    fi
 }
 
 atomfeed::xmllint () {
@@ -230,59 +285,59 @@ atomfeed::_links_to_html () {
 
 # Convert the Gemtext Atom feed to a HTML Atom feed.
 atomfeed::convert_to_html () {
-    if [ ! -f "$CONTENT_BASE_DIR/gemtext/gemfeed/atom.xml" ]; then
+    local -r gemtext_feed="$CONTENT_BASE_DIR/gemtext/gemfeed/atom.xml"
+    local -r html_feed="$CONTENT_BASE_DIR/html/gemfeed/atom.xml"
+
+    if [ ! -f "$gemtext_feed" ]; then
+        return
+    elif [[ "$FORCE_REBUILD" != yes ]] &&
+        ! generate::is_any_newer "$html_feed" "$gemtext_feed" ./lib/atomfeed.source.sh; then
+        log VERBOSE 'The HTML Atom feed is up to date already'
         return
     fi
 
     log INFO 'Converting Gemtext Atom feed to HTML Atom feed'
 
-    if [ ! -d "$CONTENT_BASE_DIR/html/gemfeed" ]; then
-        mkdir -p "$CONTENT_BASE_DIR/html/gemfeed"
-    fi
-
-    atomfeed::_links_to_html \
-        < "$CONTENT_BASE_DIR/gemtext/gemfeed/atom.xml" \
-        > "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp"
-
-    atomfeed::xmllint "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp" &&
-    mv "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp" "$CONTENT_BASE_DIR/html/gemfeed/atom.xml"
+    mkdir -p "${html_feed%/*}"
+    atomfeed::_links_to_html < "$gemtext_feed" > "$html_feed.tmp"
+    atomfeed::xmllint "$html_feed.tmp" && mv "$html_feed.tmp" "$html_feed"
 }
 
-atomfeed::_insert_date () {
-    local -r date="$1"; shift
-    local -r gmi_file_path="$1"; shift
-
-    # Insert below first header
-    {
-        $SED '/^#/q' "$gmi_file_path"
-        echo
-        echo "> Published at $date"
-        $SED -n '/^#/,$p' "$gmi_file_path" | $SED 1d
-    } > "$gmi_file_path.insert.tmp"
-
-    mv "$gmi_file_path.insert.tmp" "$gmi_file_path"
-
-    if [ -f "$gmi_file_path.tpl" ]; then
-        atomfeed::_insert_date "$date" "$gmi_file_path.tpl"
+atomfeed::verify () {
+    if [ "$(find "$CONTENT_BASE_DIR" -name \*.xml.tmp | wc -l)" -ge 1 ]; then
+        find "$CONTENT_BASE_DIR" -name \*.xml.tmp
+        log WARN "Found incomplete Atom feed files with the suffix .xml.tmp from a previous run, removing them"
+        find "$CONTENT_BASE_DIR" -name \*.xml.tmp -delete
     fi
+    find "$CONTENT_BASE_DIR" -name atom.xml | while read -r atom_xml; do 
+        atomfeed::xmllint "$atom_xml"
+    done
+
+    log INFO "Atom feed/s seem fine"
 }
 
-# Generate a feed with an ampersand in all of its free text metadata, and test the
-# cache of the content.
 atomfeed::test () {
+    atomfeed::test::feed
+    atomfeed::test::links
+    atomfeed::test::cache
+    atomfeed::test::settings
+    atomfeed::test::date
+}
+
+# Generate a feed with an ampersand in all of its free text metadata.
+atomfeed::test::feed () {
     local -r tmp_dir=$(mktemp -d)
     local -r gemfeed_dir="$tmp_dir/gemtext/gemfeed"
+    local year
 
     mkdir -p "$gemfeed_dir"
     touch "$tmp_dir/gemtext/index.gmi"
-    printf '%s\n' '# Tea & coffee' '' '> Published at 2024-01-01T00:00:00+00:00' '' \
-        'Coffee & tea' > "$gemfeed_dir/2024-01-01-tea-&-coffee.gmi"
+    for year in 2022 2023 2024; do
+        printf '%s\n' '# Tea & coffee' '' "> Published at $year-01-01T00:00:00+00:00" '' \
+            'Coffee & tea' > "$gemfeed_dir/$year-01-01-tea-&-coffee.gmi"
+    done
 
-    # The config is readonly in this process, so use a new one to override it. An
-    # empty config file makes it take all the other settings from the environment.
-    env CONFIG_FILE_PATH=/dev/null CONTENT_BASE_DIR="$tmp_dir" SUBTITLE='Milk & sugar' \
-        AUTHOR='Tea & Co' EMAIL='tea&co@example.org' "$0" --feed >/dev/null
-
+    atomfeed::test::_generate "$tmp_dir"
     # The tags tell the metadata apart from the same text in the XHTML body.
     local -r feed="$(cat "$gemfeed_dir/atom.xml")"
     local -r post="gemini://$DOMAIN/gemfeed/2024-01-01-tea-&amp;-coffee.gmi"
@@ -296,10 +351,27 @@ atomfeed::test () {
     # Negative: the XHTML body is encoded already and must not be encoded twice.
     assert::contains "$feed" '<span>Coffee &amp; tea</span>'
 
-    rm -rf "$tmp_dir"
+    # Only the newest posts, beginning with the latest one
+    assert::equals "$($SED -n 's|^        <updated>\(....\).*|\1|p' <<< "$feed")" '2024
+2023'
 
-    atomfeed::test::links
-    atomfeed::test::cache
+    # The feed must stay the same as long as there is nothing new
+    $SED -i '3s/.*/<updated>As before<\/updated>/' "$gemfeed_dir/atom.xml"
+    atomfeed::test::_generate "$tmp_dir"
+    assert::contains "$(cat "$gemfeed_dir/atom.xml")" 'As before'
+    echo '=> ./foo.gmi Foo' >> "$gemfeed_dir/2023-01-01-tea-&-coffee.gmi"
+    atomfeed::test::_generate "$tmp_dir"
+    assert::equals "$($GREP -c 'As before' "$gemfeed_dir/atom.xml")" 0
+
+    rm -rf "$tmp_dir"
+}
+
+atomfeed::test::_generate () {
+    # The config is readonly in this process, so use a new one to override it. An
+    # empty config file makes it take all the other settings from the environment.
+    env CONFIG_FILE_PATH=/dev/null CONTENT_BASE_DIR="$1" SUBTITLE='Milk & sugar' \
+        AUTHOR='Tea & Co' EMAIL='tea&co@example.org' ATOM_MAX_ENTRIES=2 \
+        "$0" --feed >/dev/null 2>&1
 }
 
 # Links in a feed must work without the site around them.
@@ -325,7 +397,7 @@ echo "<a href='./foo.html'>"
 => ../ Back to the main site
 POST
 
-    local -r content="$(atomfeed::content "$post")"
+    local -r content="$(atomfeed::_content "$post")"
     assert::contains "$content" "href='https://$DOMAIN/gemfeed/foo.html'>Foo<"
     assert::contains "$content" "href='https://$DOMAIN/about/bar.html'>Bar<"
     assert::contains "$content" "href='https://$DOMAIN/gemfeed/baz.html'>Baz<"
@@ -353,7 +425,7 @@ POST
     assert::equals "$(atomfeed::_links_to_html <<< "$text")" "$text"
 }
 
-# Check that the content of a post follows its edits despite the cache.
+# Check that the entry of a post follows its edits despite the cache.
 atomfeed::test::cache () {
     local -r tmp_dir=$(mktemp -d)
     local -r post="$tmp_dir/gemtext/post.gmi"
@@ -364,29 +436,96 @@ atomfeed::test::cache () {
     # Pin the time, so that ls -l shows no difference between these edits. This is
     # what happens to edits of the same size within one minute.
     for drink in Coffee Toffee; do
-        echo "$drink" > "$post"
+        atomfeed::test::_write_post "$post" "$drink"
         touch -t 202401010000 "$post"
-        assert::equals "$(atomfeed::content "$post")" "<span>$drink</span><br />"
+        assert::contains "$(atomfeed::test::_entry "$post")" "<span>$drink</span><br />"
     done
 
     # Negative: an unchanged post must still be served from the cache.
     echo 'From the cache' > "$tmp_dir/cache/post.gmi.atomcache"
-    assert::equals "$(atomfeed::content "$post")" 'From the cache'
+    assert::equals "$(atomfeed::test::_entry "$post")" 'From the cache'
 
     # A new version of Gemtexter may make something else from an unchanged post.
     touch -t 197001010000 "$tmp_dir/cache/post.gmi.atomcache.info"
-    assert::equals "$(atomfeed::content "$post")" '<span>Toffee</span><br />'
+    assert::contains "$(atomfeed::test::_entry "$post")" '<span>Toffee</span><br />'
 
-    # Reverting an edit must not bring up the incomplete content of an aborted run.
-    echo Cocoa > "$post"
-    ( set -e; html::fromgmi () { return 1; }; atomfeed::content "$post" )
-    echo Toffee > "$post"
-    assert::equals "$(atomfeed::content "$post")" '<span>Toffee</span><br />'
+    # Nobody must get the incomplete content of an aborted run, neither when trying it
+    # again...
+    atomfeed::test::_write_post "$post" Cocoa
+    atomfeed::test::_abort "$post"
+    assert::contains "$(atomfeed::test::_entry "$post")" '<span>Cocoa</span><br />'
+    # ...nor when reverting the edit.
+    atomfeed::test::_write_post "$post" Toffee
+    atomfeed::test::_abort "$post"
+    atomfeed::test::_write_post "$post" Cocoa
+    assert::contains "$(atomfeed::test::_entry "$post")" '<span>Cocoa</span><br />'
 
     # An edit while the content is being generated must be noticed the next time.
-    echo Cocoa > "$post"
-    ( html::fromgmi () { cat; echo Latte > "$post"; }; atomfeed::content "$post" >/dev/null )
-    assert::equals "$(atomfeed::content "$post")" '<span>Latte</span><br />'
+    atomfeed::test::_write_post "$post" Mocha
+    ( html::fromgmi () { cat; atomfeed::test::_write_post "$post" Latte; }; atomfeed::_update_cache "$post" )
+    assert::contains "$(atomfeed::test::_entry "$post")" '<span>Latte</span><br />'
 
     rm -rf "$tmp_dir"
+}
+
+# The settings are a part of an entry, so new ones must not be ignored for cached entries.
+atomfeed::test::settings () {
+    local -r tmp_dir=$(mktemp -d)
+    local -r post="$tmp_dir/gemtext/post.gmi"
+    local -r uri=https://example.org/@me
+
+    mkdir "$tmp_dir/gemtext"
+    atomfeed::test::_write_post "$post" "=> $uri Me"
+    assert::contains "$(atomfeed::test::_entry "$post")" "href='$uri'>Me<"
+    assert::contains "$(MASTODON_URI="$uri" atomfeed::test::_entry "$post")" "href='$uri' rel='me'>Me<"
+
+    # Nor with --force, even though nothing has changed
+    atomfeed::test::_entry "$post" >/dev/null
+    echo 'From the cache' > "$tmp_dir/cache/post.gmi.atomcache"
+    assert::equals "$(atomfeed::test::_entry "$post")" 'From the cache'
+    assert::contains "$(FORCE_REBUILD=yes atomfeed::test::_entry "$post")" "href='$uri'>Me<"
+
+    rm -rf "$tmp_dir"
+}
+
+# A post without a date gets one, which has to be in the feed right away.
+atomfeed::test::date () {
+    local -r tmp_dir=$(mktemp -d)
+    local -r post="$tmp_dir/gemtext/post.gmi"
+    local -r date="$($DATE $DATE_FORMAT --date '2024-01-01 12:00')"
+
+    mkdir "$tmp_dir/gemtext"
+    printf '%s\n' '# Title' '' 'Text' > "$post"
+    cp "$post" "$post.tpl"
+    touch -t 202401011200 "$post"
+
+    local -r entry="$(atomfeed::test::_entry "$post" 2>/dev/null)"
+    assert::contains "$entry" "<updated>$date</updated>"
+    assert::contains "$entry" "<span class='quote'>Published at $date</span>"
+    assert::contains "$(cat "$post")" "> Published at $date"
+    assert::contains "$(cat "$post.tpl")" "> Published at $date"
+
+    # The date has changed the post, but there is no need for making the entry twice
+    echo 'From the cache' > "$tmp_dir/cache/post.gmi.atomcache"
+    assert::equals "$(atomfeed::test::_entry "$post")" 'From the cache'
+
+    # What is behind the semicolon is for readers only
+    $SED -i 's/^> Published at .*/&; last updated yesterday/' "$post"
+    assert::contains "$(atomfeed::test::_entry "$post")" "<updated>$date</updated>"
+
+    rm -rf "$tmp_dir"
+}
+
+atomfeed::test::_write_post () {
+    printf '%s\n' '# Title' '' '> Published at 2024-01-01T00:00:00+00:00' '' 'Summary' '' "$2" > "$1"
+}
+
+# Update the cache, but fail in the middle of the content.
+atomfeed::test::_abort () {
+    ( set -e; html::fromgmi () { echo Incomplete; return 1; }; atomfeed::_update_cache "$1" ) 2>/dev/null
+}
+
+# Print the entry of a post like it would be in a feed.
+atomfeed::test::_entry () {
+    atomfeed::_update_cache "$1" && cat "${1/"/gemtext/"/"/cache/"}.atomcache"
 }

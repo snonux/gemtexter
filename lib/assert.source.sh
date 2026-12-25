@@ -37,7 +37,8 @@ assert::contains () {
     local -r substring="$1"; shift
     local -r callee=${FUNCNAME[1]}
 
-    if ! $GREP -q -F "$substring" <<< "$content"; then
+    # Not grep, for which it's enough when only one line of the substring is in there
+    if [[ "$content" != *"$substring"* ]]; then
         log ERROR "In $callee expected '$content' to contain substring '$substring'"
         exit 2
     fi
