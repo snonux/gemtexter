@@ -137,4 +137,26 @@ a.textlink[href*="gemfeed/20"], #gemfeed-of-foozone ~ a.textlink[href^="./20"] {
 a.textlink[href*="gemfeed/20"]::after, #gemfeed-of-foozone ~ a.textlink[href^="./20"]::after { content: "  "; position: absolute; left: calc(0ch + 10ch); top: 0; width: 3ch; text-indent: 0; white-space: pre; background: var(--row, var(--bg)); color: var(--muted); }
 a.textlink:hover { background: var(--code); }
 pre { border: 1px solid var(--rule); }
-@media (max-width: 640px) { .navigation { grid-template-columns: 1fr 1fr; } .navigation a::after { display: none; } }
+/* Small and handheld screens. Phones up to 640px, plus tablets and unfolded phones, which report
+   a wide viewport but pack two or more device pixels into each CSS pixel. */
+@media screen and (max-width: 640px), screen and (max-width: 1280px) and (min-resolution: 2dppx) {
+    body { padding: 0.8rem 0.6rem 2rem; line-height: 1.45; }
+    .navigation { grid-template-columns: 1fr 1fr; gap: 0 1ch; }
+    .navigation a { padding: 0; }
+    .navigation a::after { display: none; }
+    /* A date column would take half of a line this short, so dates run in with the titles again. */
+    a.textlink[href^="./20"], a.textlink[href*="gemfeed/20"], #gemfeed-of-foozone ~ a.textlink[href^="./20"] { padding-left: 2ch; text-indent: -2ch; }
+    a.textlink[href*="gemfeed/20"]::after, #gemfeed-of-foozone ~ a.textlink[href^="./20"]::after { content: none; }
+    /* Dense link lists need room between the entries for a thumb. */
+    a.textlink { margin-bottom: 0.45rem; }
+    /* The larger root size already enlarges headings and code; keep both in proportion. */
+    h1 { font-size: 1.25rem; }
+    h2, h3 { font-size: 1rem; }
+    pre { padding: 0.5rem; font-size: 0.7em; }
+    pre.ascii-table { font-size: 0.6em; }
+    ul { padding-left: 1.6ch; }
+}
+/* Phones: 150% leaves about 25 characters a line; at 200% it is 18 and even the menu breaks.
+   Tablets keep the size the previous default theme used there. */
+@media screen and (max-width: 640px) { html { font-size: 150%; } }
+@media screen and (min-width: 641px) and (max-width: 1280px) and (min-resolution: 2dppx) { html { font-size: 273%; } }
