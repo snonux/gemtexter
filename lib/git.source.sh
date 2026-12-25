@@ -27,8 +27,14 @@ git::_add_all () {
 
     # This includes deleted files, but not the ignored ones
     git -C "$content_dir" add --all
-    if ! git -C "$content_dir" commit -m "$message for $format"; then
+    if git -C "$content_dir" commit -m "$message for $format"; then
+        return
+    elif git -C "$content_dir" diff --cached --quiet; then
+        # Without any changes, git commit also fails
         log INFO 'Nothing new to be added'
+    else
+        log ERROR "Unable to commit the changes in $content_dir"
+        return 1
     fi
 }
 
@@ -91,6 +97,12 @@ M	foo.gmi'
     # Without any changes, there is nothing to be committed. But this is no failure.
     assert::equals "$(git::test::_add "$tmp_dir" '' && echo ok)" ok
     assert::equals "$(git -C "$repo" rev-list --count HEAD)" 2
+
+    # But it is one if there are changes, as nobody would publish them
+    printf '#!/bin/sh\nexit 1\n' > "$repo/.git/hooks/pre-commit"
+    chmod +x "$repo/.git/hooks/pre-commit"
+    echo Changed >> "$repo/foo.gmi"
+    assert::equals "$(git::test::_add "$tmp_dir" '' || echo failed)" failed
 
     rm -rf "$tmp_dir"
 }

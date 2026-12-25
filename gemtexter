@@ -159,10 +159,7 @@ generate_all () {
     atomfeed::verify
     template::generate
     log INFO 'Generating feeds'
-    gemfeed::generate &
-    atomfeed::generate &
-    notes::generate &
-    wait
+    generate::in_parallel generate::_feed gemfeed atomfeed notes
     template::save_state
     generate::fromgmi html md
     template::suggester::toc

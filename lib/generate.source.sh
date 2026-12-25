@@ -220,6 +220,12 @@ generate::_every_nth () {
     done
 }
 
+# Generate one of the feeds, all of them have the same function in their namespaces. This
+# is for generate::in_parallel, as a plain wait for such jobs doesn't notice a failure.
+generate::_feed () {
+    "$1::generate"
+}
+
 # Get the path of the output file for the given file in the Gemtext dir. The result is in
 # REPLY. This one runs for every file, and a $(...) starts a process each time.
 generate::_dest () {

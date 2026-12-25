@@ -21,7 +21,7 @@ atomfeed::generate () {
     atomfeed::_feed "${posts[@]}" > "$atom_file.tmp"
 
     # Delete the 3rd line of the atom feeds (global feed update timestamp)
-    if ! diff -u <($SED 3d "$atom_file") <($SED 3d "$atom_file.tmp"); then
+    if [ ! -f "$atom_file" ] || ! diff -u <($SED 3d "$atom_file") <($SED 3d "$atom_file.tmp"); then
         atomfeed::xmllint "$atom_file.tmp"
         log INFO 'Feed got something new!'
         mv "$atom_file.tmp" "$atom_file"
@@ -322,6 +322,7 @@ atomfeed::test () {
     atomfeed::test::cache
     atomfeed::test::settings
     atomfeed::test::date
+    atomfeed::test::failure
 }
 
 # Generate a feed with an ampersand in all of its free text metadata.
@@ -514,6 +515,30 @@ atomfeed::test::date () {
     assert::contains "$(atomfeed::test::_entry "$post")" "<updated>$date</updated>"
 
     rm -rf "$tmp_dir"
+}
+
+# A post which can't be in the feed must not go unnoticed, or it gets published like this.
+atomfeed::test::failure () {
+    local -r tmp_dir=$(mktemp -d)
+    local -r gemfeed_dir="$tmp_dir/gemtext/gemfeed"
+    local -r post="$gemfeed_dir/2024-01-01-foo.gmi"
+
+    generate::test::_make_site "$tmp_dir"
+    mkdir "$gemfeed_dir"
+    touch "$tmp_dir/gemtext/index.gmi"
+
+    printf '%s\n' '# No text' '' '> Published at 2024-01-01T00:00:00+00:00' > "$post"
+    echo '> Only a quote' > "$gemfeed_dir/2023-01-01-no-title.gmi"
+    assert::equals "$(atomfeed::test::_generate_all "$tmp_dir" || echo failed)" failed
+    atomfeed::test::_write_post "$gemfeed_dir/2023-01-01-no-title.gmi" Text
+    assert::equals "$(atomfeed::test::_generate_all "$tmp_dir" || echo failed)" ''
+    assert::contains "$(cat "$gemfeed_dir/atom.xml")" '<title>No text</title>'
+
+    rm -rf "$tmp_dir"
+}
+
+atomfeed::test::_generate_all () {
+    CONFIG_FILE_PATH="$1/gemtexter.conf" "$0" --generate >/dev/null 2>&1
 }
 
 atomfeed::test::_write_post () {
