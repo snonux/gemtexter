@@ -157,7 +157,8 @@ template::inline::_index () {
             if [ -f "$gmi_file.tpl" ]; then
                 title_src="$gmi_file.tpl"
             fi
-            local title=$(generate::extract_title "$title_src")
+            generate::extract_title "$title_src"
+            local title="$REPLY"
 
             local current=''
             if [ "$gmi_file" = "$CURRENT_GMI" ]; then

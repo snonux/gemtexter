@@ -47,7 +47,8 @@ GEMFEED
 
     while read -r gmi_file; do
         # Extract first heading as post title.
-        local title=$(generate::extract_title "$gemfeed_dir/$gmi_file")
+        generate::extract_title "$gemfeed_dir/$gmi_file"
+        local title="$REPLY"
 
         # Extract the date from the file name, and also get the word count.
         local filename_date=$(basename "$gemfeed_dir/$gmi_file" | cut -d- -f1,2,3)

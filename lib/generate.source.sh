@@ -1,43 +1,38 @@
-# Generate a HTML or Markdown link from given Gemtext link.
+# Split a Gemtext link into the variables link and descr, which the caller has to provide.
+generate::_split_link () {
+    local rest="${1#'=>'}"; shift
+
+    # Without the white space in front of it, the link ends at the next one
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+    link="${rest%%[[:space:]]*}"
+
+    # The remainder is the description, again without the white space in front of it
+    rest="${rest#"$link"}"
+    descr="${rest#"${rest%%[![:space:]]*}"}"
+}
+
+# Generate a HTML or Markdown link from given Gemtext link. The namespaces of the output
+# formats have the same names, e.g. md::make_link or html::make_img.
 generate::make_link () {
     local -r what="$1"; shift
-    local -r line="${1/=> }"; shift
-    local link=''
-    local descr=''
+    local link descr
+    generate::_split_link "$1"; shift
 
-    while read -r token; do
-        if [ -z "$link" ]; then
-            link="$token"
-        elif [ -z "$descr" ]; then
-            descr="$token"
-        else
-            descr="$descr $token"
-        fi
-    done < <(echo "$line" | tr ' ' '\n')
-
-    if $GREP -E -q "$IMAGE_PATTERN" <<< "$link"; then
-        if [[ "$what" == md ]]; then
-            md::make_img "$link" "$descr"
-        else
-            html::make_img "$link" "$(html::encode "$descr")"
-        fi
-        return
-    fi
-
-    if [[ "$what" == md ]]; then
-        md::make_link "$link" "$descr"
+    if [[ "$link" =~ $IMAGE_PATTERN ]]; then
+        "$what::make_img" "$link" "$descr"
     else
-        html::make_link "$link" "$(html::encode "$descr")"
+        "$what::make_link" "$link" "$descr"
     fi
 }
 
-# Markdown internal href format, we use it also for HTML
+# Markdown internal href format, we use it also for HTML. The result is in REPLY.
 generate::internal_link_id () {
-    local -r text="$1"; shift
+    # Remove all characters but alnum, dashes, and what becomes a dash below
+    REPLY=${1//[^A-Za-z0-9\' -]/}
     # Replace uppercase with lowercase
+    REPLY=${REPLY,,}
     # Replace ' and space with dashes
-    # Remove all other characters but alnum
-    tr '[:upper:]' '[:lower:]' <<< "$text" | tr "' " '-' | tr -cd 'A-Za-z0-9-'
+    REPLY=${REPLY//[\' ]/-}
 }
 
 # Atomically replace a file only if content actually changed, preserving mtime
@@ -68,10 +63,20 @@ generate::is_any_newer () {
 }
 
 # Extract the first heading from a .gmi file as a title, with double quotes
-# replaced by single quotes for safe embedding in feeds and HTML attributes.
+# replaced by single quotes for safe embedding in feeds and HTML attributes. The result
+# is in REPLY, and it's empty if there is no heading.
 generate::extract_title () {
     local -r file="$1"; shift
-    $SED -n '/^# / { s/# //; p; q; }' "$file" | tr '"' "'"
+    local line
+    REPLY=''
+
+    while IFS='' read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == '# '* ]]; then
+            REPLY=${line#'# '}
+            REPLY=${REPLY//\"/\'}
+            return
+        fi
+    done < "$file"
 }
 
 # Add another doc (e.g. an image or a video) from Gemtext to an output format. Both are in
@@ -97,11 +102,55 @@ generate::_cleanup_doc () {
     fi
 }
 
-# Escape text to be literal as the replacement of a sed s|...|...| command, where
-# & inserts the matched text, | ends the replacement and \ starts an escape.
-generate::_escape_sed_replacement () {
-    local -r text="$1"; shift
-    $SED 's/[\\&|]/\\&/g' <<< "$text"
+# Print a part of a HTML page (header or footer) with its placeholders filled in.
+generate::_html_part () {
+    local -r file="$1"; shift
+    local -r page="$1"; shift
+    local -r title="$1"; shift
+
+    # The style sheet and the script are in the top directory, other than most pages
+    local top_dir=''
+    local rest="${page#/}"
+    while [[ "$rest" == */* ]]; do
+        top_dir+=../
+        rest="${rest#*/}"
+    done
+
+    local -r stylesheet="${HTML_CSS_STYLE##*/}"
+    local script=''
+    if [ -f "${HTML_JS_SCRIPT:-}" ]; then
+        script="$top_dir${HTML_JS_SCRIPT##*/}"
+    fi
+
+    # This reads the whole file. It always fails, as there is no NUL character at its end.
+    IFS='' read -r -d '' REPLY < "$file" || :
+
+    # All in quotes, so that no character has a special meaning
+    REPLY=${REPLY//"%%DOMAIN%%"/"$DOMAIN"}
+    REPLY=${REPLY//"%%GEMTEXTER%%"/"$GEMTEXTER"}
+    REPLY=${REPLY//"%%MARKDOWN_BASE_URI%%"/"$MARKDOWN_BASE_URI"}
+    REPLY=${REPLY//"%%CURRENT_PAGE%%"/"$page"}
+    REPLY=${REPLY//"%%STYLESHEET%%"/"$top_dir$stylesheet"}
+    # For HTML, we can override the style sheet per directory.
+    REPLY=${REPLY//"%%STYLESHEET_OVERRIDE%%"/"${stylesheet/.css/-override.css}"}
+    REPLY=${REPLY//"%%SCRIPT%%"/"$script"}
+    # The title is free text. It comes last, as it may contain another placeholder.
+    REPLY=${REPLY//"%%TITLE%%"/"$title"}
+    printf '%s' "$REPLY"
+}
+
+# Print the HTML page of a Gemtext file.
+generate::_html_page () {
+    local -r src="$1"; shift
+    local -r page="$1"; shift
+
+    generate::extract_title "$src"
+    html::encode "${REPLY:-$SUBTITLE}"
+    local -r title="$REPLY"
+
+    generate::_html_part "$HTML_HEADER" "$page" "$title"
+    html::fromgmi < "$src"
+    generate::_html_part "$HTML_FOOTER" "$page" "$title"
 }
 
 # Internal helper function for generate::fromgmi
@@ -112,56 +161,22 @@ generate::_to_output_format () {
 
     generate::_dest "$src" "$format"
     local -r dest="$REPLY"
-    local -r dest_dir=$(dirname "$dest")
-
-    local title=$(generate::extract_title "$src")
-    if [[ -z "$title" ]]; then
-        title="$SUBTITLE"
+    if [[ ! -d "${dest%/*}" ]]; then
+        mkdir -p "${dest%/*}"
     fi
 
-    if [[ ! -d "$dest_dir" ]]; then
-        mkdir -p "$dest_dir"
-    fi
-
-    if [[ "$format" == html ]]; then
-        cat "$HTML_HEADER" > "$dest.tmp"
-        html::fromgmi < "$src" >> "$dest.tmp"
-        cat "$HTML_FOOTER" >> "$dest.tmp"
-
-        # For HTML, we can override the style sheet per directory.
-        local stylesheet="$(basename "$HTML_CSS_STYLE")"
-        local stylesheet_override="${stylesheet/.css/-override.css}"
-        local script=''
-        if [ -f "${HTML_JS_SCRIPT:-}" ]; then
-            script="$(basename "$HTML_JS_SCRIPT")"
-        fi
-        if [[ "$CONTENT_BASE_DIR/html" != "$(dirname "$dest")" ]]; then
-            stylesheet="../$stylesheet"
-            if [ -n "$script" ]; then
-                script="../$script"
-            fi
-        fi
-
-        # The title is free text: encode it for HTML like the page body, then
-        # escape it for sed, as a bare & would reinsert the %%TITLE%% marker.
-        title="$(generate::_escape_sed_replacement "$(html::encode "$title")")"
-
-        $SED -i "s|%%TITLE%%|$title|g;
-                 s|%%DOMAIN%%|$DOMAIN|g;
-                 s|%%GEMTEXTER%%|$GEMTEXTER|g;
-                 s|%%MARKDOWN_BASE_URI%%|$MARKDOWN_BASE_URI|g;
-                 s|%%CURRENT_PAGE%%|$current_page|g;
-                 s|%%STYLESHEET%%|$stylesheet|g;
-                 s|%%STYLESHEET_OVERRIDE%%|$stylesheet_override|g;
-                 s|%%SCRIPT%%|$script|g;" "$dest.tmp"
-
-    elif [[ "$format" == md ]]; then
-        md::fromgmi < "$src" > "$dest.tmp"
-
-    else
-        log ERROR "Unknown output format '$format'"
-        exit 2
-    fi
+    case "$format" in
+        html)
+            generate::_html_page "$src" "$current_page" > "$dest.tmp"
+            ;;
+        md)
+            md::fromgmi < "$src" > "$dest.tmp"
+            ;;
+        *)
+            log ERROR "Unknown output format '$format'"
+            exit 2
+            ;;
+    esac
 
     mv "$dest.tmp" "$dest"
 }
@@ -396,16 +411,18 @@ generate::draft () {
 
 generate::test () {
     local text="I can't believe it!"
-    assert::equals "$(generate::internal_link_id "$text")" 'i-can-t-believe-it'
+    generate::internal_link_id "$text"
+    assert::equals "$REPLY" 'i-can-t-believe-it'
 
     generate::test::safe_overwrite
     generate::test::extract_title
 
-    # Test generate::_to_output_format: a heading is free text, so characters
-    # special to HTML or to a sed replacement must reach the title literally.
+    # Test generate::_to_output_format: a heading is free text, so characters special
+    # to HTML or to the search and replace of Bash must reach the title literally.
     generate::test::html_title 'Tea & coffee' 'Tea &amp; coffee'
     generate::test::html_title 'Tea | coffee' 'Tea | coffee'
     generate::test::html_title 'C:\new <dir>' 'C:\new &lt;dir&gt;'
+    generate::test::html_title 'All about %%DOMAIN%%' 'All about %%DOMAIN%%'
     # Negative: an ordinary heading must not pick up any escaping.
     generate::test::html_title 'Plain title' 'Plain title'
 
@@ -449,11 +466,18 @@ generate::test::extract_title () {
     # Test generate::extract_title: extracts first heading and sanitizes quotes
     echo '# My "Great" Title' > "$tmp_dir/test.gmi"
     echo '## Not this one' >> "$tmp_dir/test.gmi"
-    assert::equals "$(generate::extract_title "$tmp_dir/test.gmi")" "My 'Great' Title"
+    generate::extract_title "$tmp_dir/test.gmi"
+    assert::equals "$REPLY" "My 'Great' Title"
 
     # Test generate::extract_title: file with no heading returns empty
     echo 'Just a paragraph' > "$tmp_dir/noheading.gmi"
-    assert::equals "$(generate::extract_title "$tmp_dir/noheading.gmi")" ''
+    generate::extract_title "$tmp_dir/noheading.gmi"
+    assert::equals "$REPLY" ''
+
+    # Test generate::extract_title: the last line has no newline
+    printf 'Foo\n# Bar' > "$tmp_dir/test.gmi"
+    generate::extract_title "$tmp_dir/test.gmi"
+    assert::equals "$REPLY" Bar
 
     rm -rf "$tmp_dir"
 }

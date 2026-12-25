@@ -15,7 +15,7 @@ md::make_link () {
     local link="$1"; shift
     local descr="$1"; shift
 
-    if ! $GREP -F -q '://' <<< "$link"; then
+    if [[ "$link" != *'://'* ]]; then
         link=${link/.gmi/.md}
     fi
     if [[ -z "$descr" ]]; then
@@ -27,13 +27,14 @@ md::make_link () {
 
 md::make_toc_link () {
     local -r descr="$1"; shift
-    local -r text="$($SED -E 's/⇢ //g' <<< "$descr")"
-    echo "[$descr](#$(generate::internal_link_id "$text"))"
+
+    generate::internal_link_id "${descr//⇢ /}"
+    echo "[$descr](#$REPLY)"
 }
 
 # Convert Gemtext to Markdown.
 md::fromgmi () {
-    local is_bare=no
+    local line is_bare=no
 
     # Files may lack a newline at their end, read fails for such a last line
     while IFS='' read -r line || [[ -n "$line" ]]; do
@@ -53,7 +54,7 @@ md::fromgmi () {
                 ;;
             '* ⇢'*)
                 echo -n '* '
-                md::make_toc_link "${line/\* /}"
+                md::make_toc_link "${line#'* '}"
                 ;;
             *)
                 # Not echo, as it would take a line like -n for an option

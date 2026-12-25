@@ -89,12 +89,13 @@ atomfeed::generate () {
     fi
 
     # The subtitle is free text, encode it as e.g. a bare & is invalid XML.
+    html::encode "$SUBTITLE"
     cat <<ATOMHEADER > "$atom_file.tmp"
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
     <updated>$($DATE $DATE_FORMAT)</updated>
     <title>$DOMAIN feed</title>
-    <subtitle>$(html::encode "$SUBTITLE")</subtitle>
+    <subtitle>$REPLY</subtitle>
     <link href="gemini://$DOMAIN/gemfeed/atom.xml" rel="self" />
     <link href="gemini://$DOMAIN/" />
     <id>gemini://$DOMAIN/</id>
@@ -144,7 +145,8 @@ atomfeed::_entry () {
     assert::not_empty content "$content"
 
     # Extract first heading as post title.
-    local title=$(generate::extract_title "$gemfeed_dir/$gmi_file")
+    generate::extract_title "$gemfeed_dir/$gmi_file"
+    local title="$REPLY"
     assert::not_empty title "$title"
 
     # Extract first paragraph from Gemtext as the summary.
@@ -170,19 +172,28 @@ atomfeed::_entry () {
 
     # Only the content is encoded already. Encode the other free text here, as e.g.
     # a bare & is invalid XML. All that html::encode generates is valid XML, too.
-    local -r post_uri="gemini://$DOMAIN/gemfeed/$(html::encode "$gmi_file")"
+    html::encode "$gmi_file"
+    local -r post_uri="gemini://$DOMAIN/gemfeed/$REPLY"
+    html::encode "$title"
+    title="$REPLY"
+    html::encode "$summary"
+    summary="$REPLY"
+    html::encode "$AUTHOR"
+    local -r author_name="$REPLY"
+    html::encode "$EMAIL"
+    local -r author_email="$REPLY"
 
     cat <<ATOMENTRY >> "$tmp_atom_file"
     <entry>
-        <title>$(html::encode "$title")</title>
+        <title>$title</title>
         <link href="$post_uri" />
         <id>$post_uri</id>
         <updated>$date</updated>
         <author>
-            <name>$(html::encode "$AUTHOR")</name>
-            <email>$(html::encode "$EMAIL")</email>
+            <name>$author_name</name>
+            <email>$author_email</email>
         </author>
-        <summary>$(html::encode "$summary")</summary>
+        <summary>$summary</summary>
         <content type="xhtml">
             <div xmlns="http://www.w3.org/1999/xhtml">
                 $content

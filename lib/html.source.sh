@@ -1,11 +1,45 @@
-# Convert specia characters to their HTML codes
+# Most functions here run for each single line. So none of them starts a process, as this
+# takes longer than everything else together. This includes pipes and $(...), for which
+# Bash has to fork as well. That's why helper functions have their result in the variable
+# REPLY. It's the one which is also the default of read.
+
+# Convert special characters to their HTML codes. The result is in REPLY.
 html::encode () {
-    $SED '
-        s|\&|\&amp;|g;
-        s|<|\&lt;|g;
-        s|>|\&gt;|g;
-        s|'\''|\&#39;|g;
-    ' <<< "$@"
+    # Quote the codes: Since Bash 5.2, a bare & there means the text to be replaced
+    REPLY=${1//&/"&amp;"}
+    REPLY=${REPLY//</"&lt;"}
+    REPLY=${REPLY//>/"&gt;"}
+    REPLY=${REPLY//\'/"&#39;"}
+}
+
+# Convert the inline code of an encoded text, i.e. what is between two backticks. The
+# result is in REPLY.
+html::process_inline () {
+    local rest="$1"; shift
+    local code
+    REPLY=''
+
+    while [[ "$rest" == *\`*\`* ]]; do
+        REPLY+="${rest%%\`*}"
+        rest="${rest#*\`}"
+        code="${rest%%\`*}"
+
+        if [[ -z "$code" ]]; then
+            # There is nothing in between, but the second one may begin some code
+            REPLY+='`'
+        else
+            REPLY+="<span class='inlinecode'>$code</span>"
+            rest="${rest#*\`}"
+        fi
+    done
+
+    REPLY+="$rest"
+}
+
+# Convert a text with all what can be in it. The result is in REPLY.
+html::encode_text () {
+    html::encode "$1"
+    html::process_inline "$REPLY"
 }
 
 # Make a HTML paragraph.
@@ -13,42 +47,52 @@ html::make_paragraph () {
     local -r text="$1"; shift
 
     if [ -n "$text" ]; then
-        echo "<span>$(html::encode "$text")</span><br />"
+        html::encode_text "$text"
+        echo "<span>$REPLY</span><br />"
     else
         echo '<br />'
     fi
 }
 
-# XHTML IDs must begin with a letter. Keep ordinary heading anchors unchanged.
+# XHTML IDs must begin with a letter. Keep ordinary heading anchors unchanged. The result
+# is in REPLY.
 html::internal_link_id () {
-    local id="$(generate::internal_link_id "$1")"
-    case "$id" in
+    generate::internal_link_id "$1"
+    case "$REPLY" in
         [a-zA-Z]*) ;;
-        '') id=heading ;;
-        *) id="heading-$id" ;;
+        '') REPLY=heading ;;
+        *) REPLY="heading-$REPLY" ;;
     esac
-    echo "$id"
 }
 
 # Make a HTML header.
 html::make_heading () {
-    local -r text=$($SED -E 's/^#+ //' <<< "$1"); shift
+    local -r text="${1#* }"; shift
     local -r level="$1"; shift
-    local -r id="${1:-$(html::internal_link_id "$text")}"
+    local id="${1:-}"
 
-    echo "<h${level} style='display: inline' id='${id}'>$(html::encode "$text")</h${level}><br />"
+    if [ -z "$id" ]; then
+        html::internal_link_id "$text"
+        id="$REPLY"
+    fi
+
+    html::encode_text "$text"
+    echo "<h${level} style='display: inline' id='${id}'>$REPLY</h${level}><br />"
 }
 
 # Make a HTML quotation
 html::make_quote () {
-    local -r quote="${1/> }"
-    echo "<span class='quote'>$(html::encode "$quote")</span><br />"
+    html::encode_text "${1#'> '}"
+    echo "<span class='quote'>$REPLY</span><br />"
 }
 
 # Make a HTML image
 html::make_img () {
-    local link="$1"; shift
-    local descr="$1"; shift
+    html::encode "$1"; shift
+    local -r link="$REPLY"
+    # No inline code here, as there can't be any tags in an attribute
+    html::encode "$1"; shift
+    local -r descr="$REPLY"
 
     if [ -z "$descr" ]; then
         echo "<a href='$link'><img alt='' src='$link' /></a><br />"
@@ -60,14 +104,10 @@ html::make_img () {
 # Make a HTML hyperlink
 html::make_link () {
     local link="$1"; shift
-    local descr="$1"; shift
+    local -r descr="$1"; shift
 
-    if ! $GREP -F -q '://' <<< "$link"; then
+    if [[ "$link" != *'://'* ]]; then
         link=${link/.gmi/.html}
-    fi
-
-    if [[ -z "$descr" ]]; then
-        descr="$link"
     fi
 
     local mastodon_verify=''
@@ -75,11 +115,10 @@ html::make_link () {
         mastodon_verify=" rel='me'"
     fi
 
-    echo "<a class='textlink' href='$(html::encode "$link")'$mastodon_verify>$descr</a><br />"
-}
-
-html::process_inline () {
-    $SED -E "s|\`([^\`]+)\`|<span class='inlinecode'>\\1</span>|g"
+    html::encode "$link"
+    local -r href="$REPLY"
+    html::encode_text "${descr:-$link}"
+    echo "<a class='textlink' href='$href'$mastodon_verify>$REPLY</a><br />"
 }
 
 html::theme () {
@@ -151,10 +190,8 @@ html::theme::scripts () {
 # garbles the alignment, see the uptime stats page); themes style
 # pre.ascii-table to scroll horizontally instead.
 html::is_ascii_table () {
-    local -r bare_text="$1"; shift
-    local first_line
+    local -r first_line="${1%%$'\n'*}"; shift
 
-    first_line="$(head -n 1 <<< "$bare_text")"
     [[ "$first_line" =~ ^[[:space:]]*\+[-=+]+\+[[:space:]]*$ ]]
 }
 
@@ -168,177 +205,180 @@ html::bare_pre () {
         echo '<pre>'
     fi
     html::encode "$bare_text"
+    # Not echo, as it would take a text like -n for an option
+    printf '%s\n' "$REPLY"
     echo '</pre>'
 }
 
+# Emit a <pre> block of the given language. This one can't do without a process.
 html::source_highlight () {
     local -r bare_text="$1"; shift
-    local -r language="$1"; shift
+    local language highlighted
 
     # Trim whitespace from language (handles cases like "``` ")
-    local -r lang_trimmed="$($SED -E 's/^ +| +$//g' <<< "$language")"
+    read -r language <<< "$1"; shift
 
-    if [[ -z "$lang_trimmed" || -z "$SOURCE_HIGHLIGHT" ]]; then
+    if [[ -z "$language" || -z "$SOURCE_HIGHLIGHT" ]]; then
         html::bare_pre "$bare_text"
-    else
-        if [[ "$lang_trimmed" == "AUTO" ]]; then
-            log WARN "GNU Source Highlight auto detection not yet supported!"
-            html::bare_pre "$bare_text"
-        else
-            # Build command safely to avoid empty args and word splitting
-            local -a cmd=("$SOURCE_HIGHLIGHT" "--src-lang=$lang_trimmed" --out-format=xhtml)
-            if [ -n "$SOURCE_HIGHLIGHT_CSS" ]; then
-                cmd+=("--style-css-file=$SOURCE_HIGHLIGHT_CSS")
-            fi
-            if ! "${cmd[@]}" <<< "$bare_text" 2>/dev/null | $SED 's|<tt>||; s|</tt>||;'; then
-                # Fallback if source-highlight doesn't support the language
-                html::bare_pre "$bare_text"
-            fi
-        fi
-    fi
-}
-
-html::list::encode () {
-    local text="$1"; shift
-
-    if [[ "$text" != '⇢ '* ]]; then
-        # No ToC
-        html::encode "$text"
+        return
+    elif [[ "$language" == AUTO ]]; then
+        log WARN "GNU Source Highlight auto detection not yet supported!"
+        html::bare_pre "$bare_text"
         return
     fi
 
-    local -i toc_indent=0
+    # Build command safely to avoid empty args and word splitting
+    local -a cmd=("$SOURCE_HIGHLIGHT" "--src-lang=$language" --out-format=xhtml)
+    if [ -n "$SOURCE_HIGHLIGHT_CSS" ]; then
+        cmd+=("--style-css-file=$SOURCE_HIGHLIGHT_CSS")
+    fi
 
-    # If there's a . (dot) in the liste element, it then indicates a ToC element
+    if highlighted="$("${cmd[@]}" <<< "$bare_text" 2>/dev/null)"; then
+        highlighted="${highlighted/<tt>/}"
+        echo "${highlighted/<\/tt>/}"
+    else
+        # Fallback if source-highlight doesn't support the language
+        html::bare_pre "$bare_text"
+    fi
+}
+
+# Encode the text of a list element. The result is in REPLY.
+html::list::encode () {
+    local text="$1"; shift
+    local indent=''
+
+    # An arrow at the beginning of the list element indicates a ToC element
+    if [[ "$text" != '⇢ '* ]]; then
+        html::encode_text "$text"
+        return
+    fi
+
+    # There is one arrow per heading level, and the first level needs no indentation
+    text="${text#'⇢ '}"
     while [[ "$text" == '⇢ '* ]]; do
-        text="$($SED 's/⇢ //' <<< "$text")"
-        : $(( toc_indent++ ))
+        text="${text#'⇢ '}"
+        indent+='⇢ '
     done
 
-    while [ $toc_indent -ge 2 ]; do
-        echo -n '⇢ '
-        : $(( toc_indent-- ))
+    html::internal_link_id "$text"
+    local -r id="$REPLY"
+    html::encode_text "$text"
+    REPLY="$indent<a href='#$id'>$REPLY</a>"
+}
+
+# Get an ID for a heading which no other one on the same page has. The caller has to
+# provide the associative array heading_ids for them. The result is in REPLY.
+html::_unique_heading_id () {
+    html::internal_link_id "$1"
+    local -r base_id="$REPLY"
+    local -i number=1
+
+    while [[ -n "${heading_ids[$REPLY]:-}" ]]; do
+        number=$(( number + 1 ))
+        REPLY="$base_id-$number"
+    done
+    heading_ids[$REPLY]=yes
+}
+
+# Convert one line of Gemtext to HTML, which is neither in a list nor in a bare block.
+html::_line () {
+    local -r line="$1"; shift
+    local heading_marks
+
+    case "$line" in
+        '# '*|'## '*|'### '*)
+            heading_marks="${line%% *}"
+            html::_unique_heading_id "${line#* }"
+            html::make_heading "$line" "${#heading_marks}" "$REPLY"
+            ;;
+        '> '*)
+            html::make_quote "$line"
+            ;;
+        '=> '*)
+            generate::make_link html "$line"
+            ;;
+        *)
+            html::make_paragraph "$line"
+            ;;
+    esac
+}
+
+# Convert the list which begins at the current line (see html::fromgmi), and move on to
+# its last line.
+html::_list () {
+    echo '<ul>'
+    while [[ "${lines[i]:-}" == '* '* ]]; do
+        html::list::encode "${lines[i]#'* '}"
+        echo "<li>$REPLY</li>"
+        i=$(( i + 1 ))
+    done
+    echo '</ul><br />'
+
+    # A blank line which ends the list is a part of it, but anything else is content
+    if [[ "${lines[i]:-}" == *[![:space:]]* ]]; then
+        i=$(( i - 1 ))
+    fi
+}
+
+# Convert the bare block which begins at the current line (see html::fromgmi), and move
+# on to its last line. The end of the file also ends a block.
+html::_bare_block () {
+    local -r language="${lines[i]:3}"
+    local text=''
+
+    for (( i = i + 1; i < ${#lines[@]}; i++ )); do
+        if [[ "${lines[i]}" == '```'* ]]; then
+            break
+        elif [ -z "$text" ]; then
+            text="${lines[i]}"
+        else
+            text+=$'\n'"${lines[i]}"
+        fi
     done
 
-    local -r id="$(html::internal_link_id "$text")"
-    echo "<a href='#$id'>$(html::encode "$text")</a>"
+    html::source_highlight "$text" "$language"
 }
 
 # Convert Gemtext to HTML
 html::fromgmi () {
-    local is_list=no
-    local is_bare=no
-    local bare_text=''
-    local language=''
+    # The functions above work with these, too: all lines, the current one, and the IDs
+    # of the headings so far.
+    local -a lines
+    local -i i
     local -A heading_ids=()
-    local heading_id=''
-    local heading_base_id=''
-    local heading_marks=''
-    local -i heading_number=1
 
-    # Files may lack a newline at their end, read fails for such a last line
-    while IFS='' read -r line || [[ -n "$line" ]]; do
-        if [[ "$is_list" == yes ]]; then
-            if [[ "$line" == '* '* ]]; then
-                echo "<li>$(html::list::encode "${line/\* /}")</li>" | html::process_inline
-                continue
-            fi
-
-            is_list=no
-            echo "</ul><br />"
-            # A blank line only ends the list, but anything else is content
-            if [[ "$line" != *[![:space:]]* ]]; then
-                continue
-            fi
-
-        elif [[ "$is_bare" == yes ]]; then
-            if [[ "$line" == '```'* ]]; then
-                html::source_highlight "$bare_text" "$language"
-                is_bare=no
-                bare_text=''
-                language=''
-            elif [ -z "$bare_text" ]; then
-                bare_text="$line"
-            else
-                bare_text="$bare_text
-$line"
-            fi
-            continue
-        fi
-
-        case "$line" in
+    mapfile -t lines
+    for (( i = 0; i < ${#lines[@]}; i++ )); do
+        case "${lines[i]}" in
             '* '*)
-                is_list=yes
-                echo "<ul>"
-                echo "<li>$(html::list::encode "${line/\* /}")</li>" | html::process_inline
+                html::_list
                 ;;
             '```'*)
-                # Extract language after the opening backticks and trim spaces
-                language=$($SED -E 's/^```\s*//; s/\s+$//' <<< "$line")
-                is_bare=yes
-                ;;
-            '# '*|'## '*|'### '*)
-                heading_marks="${line%% *}"
-                heading_base_id="$(html::internal_link_id "${line#* }")"
-                heading_id="$heading_base_id"
-                heading_number=1
-                while [[ -n "${heading_ids[$heading_id]:-}" ]]; do
-                    heading_number=$(( heading_number + 1 ))
-                    heading_id="$heading_base_id-$heading_number"
-                done
-                heading_ids[$heading_id]=yes
-                html::make_heading "$line" "${#heading_marks}" "$heading_id" | html::process_inline
-                ;;
-            '> '*)
-                html::make_quote "$line" | html::process_inline
-                ;;
-            '=> '*)
-                generate::make_link html "$line" | html::process_inline
+                html::_bare_block
                 ;;
             *)
-                html::make_paragraph "$line" | html::process_inline
+                html::_line "${lines[i]}"
                 ;;
         esac
     done
-
-    # Close what is still open at the end of the file
-    if [[ "$is_list" == yes ]]; then
-        echo "</ul><br />"
-    elif [[ "$is_bare" == yes ]]; then
-        html::source_highlight "$bare_text" "$language"
-    fi
 }
 
 html::test () {
+    html::test::text
+    html::test::inline_code
+    html::test::links
+    html::test::images
+    html::test::headings
+    html::test::toc
+    html::test::bare_blocks
+    html::test::ascii_tables
+    html::test::highlighted_blocks
+    html::test::list_end
+    html::test::themes
+}
+
+html::test::text () {
     local line='Hello world! This is a paragraph.'
-    assert::equals "$(html::make_paragraph "$line")" "<span>Hello world! This is a paragraph.</span><br />"
-
-    line=''
-    assert::equals "$(html::make_paragraph "$line")" '<br />'
-
-    line='Foo &<>& Bar!'
-    assert::equals "$(html::make_paragraph "$line")" "<span>Foo &amp;&lt;&gt;&amp; Bar!</span><br />"
-
-    line='echo foo 2>&1'
-    assert::equals "$(html::make_paragraph "$line")" "<span>echo foo 2&gt;&amp;1</span><br />"
-
-    line='# Header 1'
-    local id='header-1'
-    assert::equals "$(html::make_heading "$line" 1)" "<h1 style='display: inline' id='${id}'>Header 1</h1><br />"
-
-    line='## Header 2'
-    id='header-2'
-    assert::equals "$(html::make_heading "$line" 2)" "<h2 style='display: inline' id='${id}'>Header 2</h2><br />"
-
-    line='### Header 3'
-    id='header-3'
-    assert::equals "$(html::make_heading "$line" 3)" "<h3 style='display: inline' id='${id}'>Header 3</h3><br />"
-
-    line='> This is a quote'
-    assert::equals "$(html::make_quote "$line")" "<span class='quote'>This is a quote</span><br />"
-    MASTODON_URI=''
-
-    line='Hello world! This is a paragraph.'
     assert::equals "$(html::make_paragraph "$line")" '<span>Hello world! This is a paragraph.</span><br />'
 
     line=''
@@ -350,28 +390,79 @@ html::test () {
     line='echo foo 2>&1'
     assert::equals "$(html::make_paragraph "$line")" '<span>echo foo 2&gt;&amp;1</span><br />'
 
+    line="Don't encode &amp; \\1 once only"
+    assert::equals "$(html::make_paragraph "$line")" \
+        '<span>Don&#39;t encode &amp;amp; \1 once only</span><br />'
+
     line='> This is a quote'
     assert::equals "$(html::make_quote "$line")" "<span class='quote'>This is a quote</span><br />"
 
-    line='Testing: `hello_world.sh --debug` :-) `another one`!'
-    assert::equals "$(echo "$line" | html::process_inline)" \
-        "Testing: <span class='inlinecode'>hello_world.sh --debug</span> :-) <span class='inlinecode'>another one</span>!"
+    line='> 1 > 0'
+    assert::equals "$(html::make_quote "$line")" "<span class='quote'>1 &gt; 0</span><br />"
+}
 
-    line='=> https://example.org'
+html::test::inline_code () {
+    local -r begin="<span class='inlinecode'>"
+    local -r end='</span>'
+
+    html::process_inline 'Testing: `hello_world.sh --debug` :-) `another one`!'
+    assert::equals "$REPLY" "Testing: ${begin}hello_world.sh --debug$end :-) ${begin}another one$end!"
+
+    # Backticks which don't enclose anything must stay as they are
+    html::process_inline 'One ` only'
+    assert::equals "$REPLY" 'One ` only'
+    html::process_inline '`foo` and `bar'
+    assert::equals "$REPLY" "${begin}foo$end and \`bar"
+    html::process_inline '``foo``'
+    assert::equals "$REPLY" "\`${begin}foo$end\`"
+    html::process_inline '``'
+    assert::equals "$REPLY" '``'
+
+    # All kinds of text can have inline code
+    local -r code="${begin}a &amp; b$end"
+    assert::equals "$(html::fromgmi <<< '`a & b`')" "<span>$code</span><br />"
+    assert::equals "$(html::fromgmi <<< '> `a & b`')" "<span class='quote'>$code</span><br />"
+    assert::equals "$(html::fromgmi <<< '=> foo `a & b`')" \
+        "<a class='textlink' href='foo'>$code</a><br />"
+    assert::equals "$(html::fromgmi <<< '# `a & b`')" \
+        "<h1 style='display: inline' id='a--b'>$code</h1><br />"
+    assert::equals "$(html::fromgmi <<< '* `a & b`')" "<ul>
+<li>$code</li>
+</ul><br />"
+}
+
+html::test::links () {
+    MASTODON_URI=''
+
+    local line='=> https://example.org'
     assert::equals "$(generate::make_link html "$line")" \
         "<a class='textlink' href='https://example.org'>https://example.org</a><br />"
 
-    line="=> https://example.org/foo'bar"
+    line="=> https://example.org/foo'bar?a=b&c=d"
     assert::equals "$(generate::make_link html "$line")" \
-        "<a class='textlink' href='https://example.org/foo&#39;bar'>https://example.org/foo'bar</a><br />"
+        "<a class='textlink' href='https://example.org/foo&#39;bar?a=b&amp;c=d'>https://example.org/foo&#39;bar?a=b&amp;c=d</a><br />"
 
     line='=> index.html'
     assert::equals "$(generate::make_link html "$line")" \
         "<a class='textlink' href='index.html'>index.html</a><br />"
 
+    line='=> ./foo.gmi'
+    assert::equals "$(generate::make_link html "$line")" \
+        "<a class='textlink' href='./foo.html'>./foo.html</a><br />"
+
+    # Negative: there is no HTML file of a Gemtext file on another site
+    line='=> gemini://example.org/foo.gmi Foo'
+    assert::equals "$(generate::make_link html "$line")" \
+        "<a class='textlink' href='gemini://example.org/foo.gmi'>Foo</a><br />"
+
     line='=> http://example.org Description of the link'
     assert::equals "$(generate::make_link html "$line")" \
         "<a class='textlink' href='http://example.org'>Description of the link</a><br />"
+
+    # Any white space can separate the link from its description
+    line=$'=>  http://example.org \t  Description  of the link'
+    assert::equals "$(generate::make_link html "$line")" \
+        "<a class='textlink' href='http://example.org'>Description  of the link</a><br />"
 
     # Test Mastodon verification.
     MASTODON_URI='https://fosstodon.org/@snonux'
@@ -379,8 +470,10 @@ html::test () {
     assert::equals "$(generate::make_link html "$line")" \
         "<a class='textlink' href='https://fosstodon.org/@snonux' rel='me'>Me at Mastodon</a><br />"
     MASTODON_URI=''
+}
 
-    line='=> http://example.org/image.png'
+html::test::images () {
+    local line='=> http://example.org/image.png'
     assert::equals "$(generate::make_link html "$line")" \
         "<a href='http://example.org/image.png'><img alt='' src='http://example.org/image.png' /></a><br />"
 
@@ -388,11 +481,24 @@ html::test () {
     assert::equals "$(generate::make_link html "$line")" \
         "<a href='http://example.org/image.png'><img alt='Image description' title='Image description' src='http://example.org/image.png' /></a><br />"
 
-    # Heading anchors and ToC links must share a valid XHTML ID.
-    assert::equals "$(html::internal_link_id '123 examples')" 'heading-123-examples'
-    assert::equals "$(html::internal_link_id '!!!')" 'heading'
-    assert::equals "$(html::list::encode '⇢ 123 examples')" \
-        "<a href='#heading-123-examples'>123 examples</a>"
+    # There can't be any tags in an attribute, so the backticks must stay
+    line="=> ./a&b.png It's \`code\`"
+    assert::equals "$(html::fromgmi <<< "$line")" \
+        "<a href='./a&amp;b.png'><img alt='It&#39;s \`code\`' title='It&#39;s \`code\`' src='./a&amp;b.png' /></a><br />"
+}
+
+html::test::headings () {
+    local line='# Header 1'
+    local id='header-1'
+    assert::equals "$(html::make_heading "$line" 1)" "<h1 style='display: inline' id='${id}'>Header 1</h1><br />"
+
+    line='## Header 2'
+    id='header-2'
+    assert::equals "$(html::make_heading "$line" 2)" "<h2 style='display: inline' id='${id}'>Header 2</h2><br />"
+
+    line='### Header 3'
+    id='header-3'
+    assert::equals "$(html::make_heading "$line" 3)" "<h3 style='display: inline' id='${id}'>Header 3</h3><br />"
 
     # Repeated headings and suffix collisions must not create duplicate IDs.
     local headings=$'# 123 examples\n## Repeat\n## Repeat\n## Repeat-2\n## !!!\n## !!!'
@@ -403,13 +509,26 @@ html::test () {
     assert::contains "$rendered_headings" "id='heading-2'"
     assert::equals "$(html::fromgmi <<< '## Repeat')" \
         "<h2 style='display: inline' id='repeat'>Repeat</h2><br />"
+}
 
-    # Verify all theme CSS files declare white-space: pre-wrap for pre blocks
-    local css_file
-    while IFS= read -r css_file; do
-        assert::contains "$(cat "$css_file")" 'white-space: pre-wrap'
-    done < <( find ./extras/html/themes -mindepth 2 -maxdepth 2 -name style.css | sort )
+# Heading anchors and ToC links must share a valid XHTML ID.
+html::test::toc () {
+    html::internal_link_id '123 examples'
+    assert::equals "$REPLY" 'heading-123-examples'
+    html::internal_link_id '!!!'
+    assert::equals "$REPLY" 'heading'
+    html::list::encode '⇢ 123 examples'
+    assert::equals "$REPLY" "<a href='#heading-123-examples'>123 examples</a>"
 
+    # The level of the heading becomes the indentation
+    html::list::encode "⇢ ⇢ ⇢ Tea & 'coffee'"
+    assert::equals "$REPLY" "⇢ ⇢ <a href='#tea---coffee-'>Tea &amp; &#39;coffee&#39;</a>"
+    # Negative: this is no ToC element
+    html::list::encode 'Tea ⇢ coffee'
+    assert::equals "$REPLY" 'Tea ⇢ coffee'
+}
+
+html::test::bare_blocks () {
     local input_block='```
 this
     is
@@ -426,13 +545,24 @@ this
 
     assert::equals "$(html::fromgmi <<< "$input_block")" "$output_block"
 
-    # ASCII tables get a class so themes can stop them from wrapping
-    input_block='```
+    # Gemtext and options of echo have no meaning in there
+    assert::equals "$(html::fromgmi <<< $'```\n-n\n```\n```\n* `a`\n=> b\n```')" '<pre>
+-n
+</pre>
+<pre>
+* `a`
+=&gt; b
+</pre>'
+}
+
+# ASCII tables get a class so themes can stop them from wrapping
+html::test::ascii_tables () {
+    local input_block='```
 +-----+------+
 | Pos | Host |
 +-----+------+
 ```'
-    output_block="<pre class='ascii-table'>
+    local output_block="<pre class='ascii-table'>
 +-----+------+
 | Pos | Host |
 +-----+------+
@@ -452,12 +582,14 @@ this
 </pre>'
 
     assert::equals "$(html::fromgmi <<< "$input_block")" "$output_block"
+}
 
+html::test::highlighted_blocks () {
     # Trailing space after fence should not trigger source-highlight
-    input_block='``` 
+    local input_block='``` 
 code
 ```'
-    output_block='<pre>
+    local output_block='<pre>
 code
 </pre>'
     assert::equals "$(html::fromgmi <<< "$input_block")" "$output_block"
@@ -472,9 +604,19 @@ fi
         assert::contains "$highlighted" 'GNU source-highlight'
         assert::contains "$highlighted" '<span style='
         assert::equals "$(printf '%s' "$highlighted" | $GREP -c '<font' || true)" '0'
-    fi
+        assert::equals "$(printf '%s' "$highlighted" | $GREP -c '<tt>\|</tt>' || true)" '0'
 
-    html::test::list_end
+        # It must not be lost when there is no highlighting for a language
+        assert::equals "$(html::fromgmi <<< $'```no-such-language\ncode\n```')" "$output_block"
+    fi
+}
+
+# Verify all theme CSS files declare white-space: pre-wrap for pre blocks
+html::test::themes () {
+    local css_file
+    while IFS= read -r css_file; do
+        assert::contains "$(cat "$css_file")" 'white-space: pre-wrap'
+    done < <( find ./extras/html/themes -mindepth 2 -maxdepth 2 -name style.css | sort )
 }
 
 # Whatever follows a list must neither get lost nor become a part of it.
