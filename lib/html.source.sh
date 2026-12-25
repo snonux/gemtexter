@@ -236,15 +236,20 @@ html::fromgmi () {
     local heading_marks=''
     local -i heading_number=1
 
-    while IFS='' read -r line; do
+    # Files may lack a newline at their end, read fails for such a last line
+    while IFS='' read -r line || [[ -n "$line" ]]; do
         if [[ "$is_list" == yes ]]; then
-            if [[ "$line" == '* '* ]]; then  
+            if [[ "$line" == '* '* ]]; then
                 echo "<li>$(html::list::encode "${line/\* /}")</li>" | html::process_inline
-            else
-                is_list=no
-                echo "</ul><br />"
+                continue
             fi
-            continue
+
+            is_list=no
+            echo "</ul><br />"
+            # A blank line only ends the list, but anything else is content
+            if [[ "$line" != *[![:space:]]* ]]; then
+                continue
+            fi
 
         elif [[ "$is_bare" == yes ]]; then
             if [[ "$line" == '```'* ]]; then
@@ -295,6 +300,13 @@ $line"
                 ;;
         esac
     done
+
+    # Close what is still open at the end of the file
+    if [[ "$is_list" == yes ]]; then
+        echo "</ul><br />"
+    elif [[ "$is_bare" == yes ]]; then
+        html::source_highlight "$bare_text" "$language"
+    fi
 }
 
 html::test () {
@@ -461,4 +473,43 @@ fi
         assert::contains "$highlighted" '<span style='
         assert::equals "$(printf '%s' "$highlighted" | $GREP -c '<font' || true)" '0'
     fi
+
+    html::test::list_end
+}
+
+# Whatever follows a list must neither get lost nor become a part of it.
+html::test::list_end () {
+    local -r list='<ul>
+<li>foo</li>
+</ul><br />'
+
+    # Only the blank line which ends a list has no output of its own
+    assert::equals "$(html::fromgmi <<< $'* foo\n\nbar')" "$list
+<span>bar</span><br />"
+    assert::equals "$(html::fromgmi <<< $'* foo\n \nbar')" "$list
+<span>bar</span><br />"
+    assert::equals "$(html::fromgmi <<< $'* foo\n\n\nbar')" "$list
+<br />
+<span>bar</span><br />"
+
+    assert::equals "$(html::fromgmi <<< $'* foo\nbar')" "$list
+<span>bar</span><br />"
+    assert::equals "$(html::fromgmi <<< $'* foo\n## Bar')" "$list
+<h2 style='display: inline' id='bar'>Bar</h2><br />"
+    # A lost fence would turn the rest of the page inside out
+    assert::equals "$(html::fromgmi <<< $'* foo\n```\nbar\n```\nbaz')" "$list
+<pre>
+bar
+</pre>
+<span>baz</span><br />"
+
+    # The end of the file ends a list and a bare block, too
+    assert::equals "$(html::fromgmi <<< '* foo')" "$list"
+    assert::equals "$(printf '* foo\n* bar' | html::fromgmi)" '<ul>
+<li>foo</li>
+<li>bar</li>
+</ul><br />'
+    assert::equals "$(html::fromgmi <<< $'```\nfoo')" '<pre>
+foo
+</pre>'
 }

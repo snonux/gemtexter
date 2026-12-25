@@ -53,6 +53,20 @@ generate::safe_overwrite () {
     fi
 }
 
+# Tell whether at least one of the given files is newer than the first one. This is also
+# the case when only the first one doesn't exist.
+generate::is_any_newer () {
+    local -r reference="$1"; shift
+    local file
+
+    for file in "$@"; do
+        if [[ "$file" -nt "$reference" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Extract the first heading from a .gmi file as a title, with double quotes
 # replaced by single quotes for safe embedding in feeds and HTML attributes.
 generate::extract_title () {
@@ -150,7 +164,7 @@ generate::_to_output_format () {
                  s|%%SCRIPT%%|$script|g;" "$dest.tmp"
 
     elif [[ "$format" == md ]]; then
-        md::fromgmi < "$src" >> "$dest.tmp"
+        md::fromgmi < "$src" > "$dest.tmp"
 
     else
         log ERROR "Unknown output format '$format'"
@@ -356,6 +370,26 @@ generate::test () {
     generate::test::html_title 'C:\new <dir>' 'C:\new &lt;dir&gt;'
     # Negative: an ordinary heading must not pick up any escaping.
     generate::test::html_title 'Plain title' 'Plain title'
+
+    generate::test::aborted_run
+}
+
+# What an aborted run left behind must not end up in the output.
+generate::test::aborted_run () {
+    local -r tmp_dir=$(mktemp -d)
+    local format
+
+    mkdir "$tmp_dir"/{gemtext,html,md}
+    echo 'Foo' > "$tmp_dir/gemtext/page.gmi"
+
+    for format in html md; do
+        echo 'Left over' > "$tmp_dir/$format/page.$format.tmp"
+        generate::_to_output_format "$tmp_dir/gemtext/page.gmi" /page "$format"
+        assert::equals "$($GREP -c 'Left over' "$tmp_dir/$format/page.$format")" 0
+        assert::equals "$($GREP -c Foo "$tmp_dir/$format/page.$format")" 1
+    done
+
+    rm -rf "$tmp_dir"
 }
 
 # Generate a HTML page with the given first heading and check the page's title.

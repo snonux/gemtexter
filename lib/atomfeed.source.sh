@@ -11,6 +11,10 @@ atomfeed::_from_cache () {
         # Need to refresh the cache. The checksum also notices an edit of the same
         # size within one minute, for which e.g. the output of ls -l stays the same.
         return 1
+    elif generate::is_any_newer "${cache_file_path}.info" "$SOURCE_HIGHLIGHT_CSS" \
+        ./lib/{atomfeed,generate,html}.source.sh; then
+        # The post is the same, but not what is made from it
+        return 1
     fi
 
     log VERBOSE "Retrieving feed content for $gmi_file_path from $cache_file_path"
@@ -34,15 +38,25 @@ atomfeed::_make_cache () {
     local -r checksum="$(cksum "$gmi_file_path")"
     rm -f "${cache_file_path}.info"
 
-    # sed: Remove all before the first header
-    # sed: Make HTML links absolute, Atom relative URLs feature seems a mess
-    # across different Atom clients.
-    html::fromgmi < <($SED '/Go back to the main site/d' "$gmi_file_path") |
-    $SED "s|href=\"\./|href=\"https://$DOMAIN/gemfeed/|g;
-          s|src=\"\./|src=\"https://$DOMAIN/gemfeed/|g;" |
+    # sed: Remove the link back to the main site, a feed has no such site around it
+    html::fromgmi < <($SED -E '/^=> \.\.\/? .*[Bb]ack to (the )?main site/d' "$gmi_file_path") |
+    atomfeed::_absolute_links |
     tee "$cache_file_path"
 
     echo "$checksum" > "${cache_file_path}.info"
+}
+
+# Make HTML links absolute, Atom relative URLs feature seems a mess across different
+# Atom clients. Links within the same post (#...) stay as they are.
+atomfeed::_absolute_links () {
+    # Only look into tags, as the same text can also be a part of a code example
+    local -r attribute="<(a|img)( [^>]*)? (href|src)='"
+    local -r result="<\1\2 \3='https://$DOMAIN"
+
+    # In this order: ./foo, ../foo and just foo. The latter has no scheme (https:).
+    $SED -E "s,$attribute\./,$result/gemfeed/,g;
+             s,$attribute\.\./,$result/,g;
+             s,$attribute([^':/#][^':]*'),$result/gemfeed/\4,g"
 }
 
 # Retrieve the core content as XHTML of the blog post.
@@ -193,8 +207,17 @@ atomfeed::xmllint () {
     fi
 }
 
-# Convert the Gemtext Atom feed to a HTML Atom feed by replacing .gmi
-# extensions with .html and gemini:// with https:// protocol.
+# Replace the .gmi extensions with .html and the gemini:// with the https:// protocol in
+# the links and IDs of the feed and its entries. Not in the posts: They are HTML already
+# and may well mention a .gmi file or link to a site which only exists in Gemini.
+atomfeed::_links_to_html () {
+    $SED -E '/^ *<(link|id)\b/ {
+        s|gemini://|https://|;
+        s|\.gmi("\|</id>)|.html\1|;
+    }'
+}
+
+# Convert the Gemtext Atom feed to a HTML Atom feed.
 atomfeed::convert_to_html () {
     if [ ! -f "$CONTENT_BASE_DIR/gemtext/gemfeed/atom.xml" ]; then
         return
@@ -206,7 +229,7 @@ atomfeed::convert_to_html () {
         mkdir -p "$CONTENT_BASE_DIR/html/gemfeed"
     fi
 
-    $SED 's|.gmi |.html |g; s|.gmi"|.html"|g; s|.gmi</id>|.html</id>|g; s|gemini://|https://|g' \
+    atomfeed::_links_to_html \
         < "$CONTENT_BASE_DIR/gemtext/gemfeed/atom.xml" \
         > "$CONTENT_BASE_DIR/html/gemfeed/atom.xml.tmp"
 
@@ -264,7 +287,59 @@ atomfeed::test () {
 
     rm -rf "$tmp_dir"
 
+    atomfeed::test::links
     atomfeed::test::cache
+}
+
+# Links in a feed must work without the site around them.
+atomfeed::test::links () {
+    local -r tmp_dir=$(mktemp -d)
+    local -r post="$tmp_dir/gemtext/post.gmi"
+
+    mkdir "$tmp_dir/gemtext"
+    cat <<'POST' > "$post"
+=> ./foo.gmi Foo
+=> ../about/bar.gmi Bar
+=> baz.gmi Baz
+=> ./qux.png Qux
+=> gemini://example.org/other.gmi Other
+=> mailto:foo@example.org Mail
+* ⇢ Heading
+```
+<a href='./foo.html'>
+```
+```bash
+echo "<a href='./foo.html'>"
+```
+=> ../ Back to the main site
+POST
+
+    local -r content="$(atomfeed::content "$post")"
+    assert::contains "$content" "href='https://$DOMAIN/gemfeed/foo.html'>Foo<"
+    assert::contains "$content" "href='https://$DOMAIN/about/bar.html'>Bar<"
+    assert::contains "$content" "href='https://$DOMAIN/gemfeed/baz.html'>Baz<"
+    assert::contains "$content" "<a href='https://$DOMAIN/gemfeed/qux.png'><img"
+    assert::contains "$content" "src='https://$DOMAIN/gemfeed/qux.png' />"
+    assert::equals "$($GREP -c 'main site' <<< "$content")" 0
+    # Negative: these are no relative links
+    assert::contains "$content" "href='gemini://example.org/other.gmi'>Other<"
+    assert::contains "$content" "href='mailto:foo@example.org'>Mail<"
+    assert::contains "$content" "href='#heading'>Heading<"
+    assert::contains "$content" '&lt;a href=&#39;./foo.html&#39;&gt;'
+    if [ -n "$SOURCE_HIGHLIGHT" ]; then
+        # The highlighter doesn't encode quotes, so this looks a lot like a link
+        assert::contains "$content" "&lt;a href='./foo.html'&gt;"
+    fi
+    rm -rf "$tmp_dir"
+
+    local -r url="$DOMAIN/gemfeed/foo"
+    assert::equals "$(atomfeed::_links_to_html <<< "    <link href=\"gemini://$url.gmi\" />")" \
+        "    <link href=\"https://$url.html\" />"
+    assert::equals "$(atomfeed::_links_to_html <<< "    <id>gemini://$url.gmi</id>")" \
+        "    <id>https://$url.html</id>"
+    # Negative: the text and the links of a post aren't the ones of the feed
+    local -r text="<a href='gemini://example.org/a.gmi'>a.gmi</a> and b.gmi "
+    assert::equals "$(atomfeed::_links_to_html <<< "$text")" "$text"
 }
 
 # Check that the content of a post follows its edits despite the cache.
@@ -286,6 +361,10 @@ atomfeed::test::cache () {
     # Negative: an unchanged post must still be served from the cache.
     echo 'From the cache' > "$tmp_dir/cache/post.gmi.atomcache"
     assert::equals "$(atomfeed::content "$post")" 'From the cache'
+
+    # A new version of Gemtexter may make something else from an unchanged post.
+    touch -t 197001010000 "$tmp_dir/cache/post.gmi.atomcache.info"
+    assert::equals "$(atomfeed::content "$post")" '<span>Toffee</span><br />'
 
     # Reverting an edit must not bring up the incomplete content of an aborted run.
     echo Cocoa > "$post"
